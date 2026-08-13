@@ -121,17 +121,6 @@ def generate_demo(session: Session) -> None:
     session.run("python", GENERATE_DEMO_SCRIPT, *GENERATE_DEMO_OPTIONS, *session.posargs)
 
 
-@nox.session(python=False, name="clear-cache")
-def clear_cache(session: Session) -> None:
-    """Clear the cache of generated project demos.
-
-    Not commonly used, but sometimes permissions might get messed up if exiting mid-build and such.
-    """
-    session.log("Clearing cache of generated project demos...")
-    shutil.rmtree(DEMOS_CACHE_FOLDER, ignore_errors=True)
-    session.log("Cache cleared.")
-
-
 @nox.session(python=DEFAULT_TEMPLATE_PYTHON_VERSION)
 def lint(session: Session):
     """Lint the template's own Python files and configurations."""

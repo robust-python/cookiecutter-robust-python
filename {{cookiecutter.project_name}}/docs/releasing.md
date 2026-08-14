@@ -32,7 +32,7 @@ Complete this setup before the first release.
    - `pypi`
 {% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
    - `crates-io`
-{% endif %}
+{%- endif %}
 4. Add required reviewers and deployment-branch restrictions to each environment.
 5. Configure trusted publishers.
    - On TestPyPI and PyPI, select this GitHub repository, `finalize-release.yml`, and the matching environment name.

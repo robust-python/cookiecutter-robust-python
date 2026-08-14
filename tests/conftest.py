@@ -1,4 +1,7 @@
 """Fixtures used in all tests for cookiecutter-robust-python."""
+
+import hashlib
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -54,27 +57,38 @@ def robust_file__path__relative(request: FixtureRequest) -> str:
 
 @pytest.fixture(scope="session")
 def robust_demo(
-    demos_folder: Path,
-    robust_demo__path: Path,
-    robust_demo__extra_context: dict[str, Any],
-    robust_demo__is_setup: bool
+    robust_demo__path: Path, robust_demo__extra_context: dict[str, Any], robust_demo__is_setup: bool
 ) -> Path:
     cookiecutter(
         str(REPO_FOLDER),
         no_input=True,
         overwrite_if_exists=True,
-        output_dir=demos_folder,
+        output_dir=str(robust_demo__path.parent),
         extra_context=robust_demo__extra_context,
     )
     if robust_demo__is_setup:
-        subprocess.run(["nox", "-s", "setup-git"], cwd=robust_demo__path, capture_output=True)
-        subprocess.run(["nox", "-s", "setup-venv"], cwd=robust_demo__path, capture_output=True)
+        subprocess.run(  # noqa: S603
+            ["nox", "-s", "setup-git"],  # noqa: S607
+            cwd=robust_demo__path,
+            capture_output=True,
+        )
+        subprocess.run(  # noqa: S603
+            ["nox", "-s", "setup-venv"],  # noqa: S607
+            cwd=robust_demo__path,
+            capture_output=True,
+        )
     return robust_demo__path
 
 
 @pytest.fixture(scope="session")
-def robust_demo__path(demos_folder: Path, robust_demo__name: str) -> Path:
-    return demos_folder / robust_demo__name
+def robust_demo__path(
+    demos_folder: Path,
+    robust_demo__name: str,
+    robust_demo__extra_context: dict[str, Any],
+) -> Path:
+    serialized_context = json.dumps(robust_demo__extra_context, sort_keys=True).encode()
+    context_fingerprint = hashlib.sha256(serialized_context).hexdigest()[:12]
+    return demos_folder / context_fingerprint / robust_demo__name
 
 
 @pytest.fixture(scope="session")
@@ -90,13 +104,24 @@ def robust_demo__name(robust_demo__add_rust_extension: str, robust_demo__is_setu
 def robust_demo__extra_context(
     robust_demo__name: str,
     robust_demo__add_rust_extension: bool,
-    robust_demo__repository_provider: Literal["github", "gitlab", "bitbucket"]
+    robust_demo__repository_provider: Literal["github", "gitlab", "bitbucket"],
+    robust_demo__rust_python_abi: Literal["abi3", "cpython"],
+    robust_demo__publish_rust_package: bool,
+    robust_demo__rust_project_name: str | None,
+    robust_demo__rust_package_name: str | None,
 ) -> dict[str, Any]:
-    return {
+    context: dict[str, Any] = {
         "project_name": robust_demo__name,
         "add_rust_extension": robust_demo__add_rust_extension,
         "repository_provider": robust_demo__repository_provider,
+        "rust_python_abi": robust_demo__rust_python_abi,
+        "publish_rust_package": robust_demo__publish_rust_package,
     }
+    if robust_demo__rust_project_name is not None:
+        context["rust_project_name"] = robust_demo__rust_project_name
+    if robust_demo__rust_package_name is not None:
+        context["rust_package_name"] = robust_demo__rust_package_name
+    return context
 
 
 @pytest.fixture(scope="session")
@@ -107,6 +132,26 @@ def robust_demo__add_rust_extension(request: FixtureRequest) -> bool:
 @pytest.fixture(scope="session")
 def robust_demo__repository_provider(request: FixtureRequest) -> Literal["github", "gitlab", "bitbucket"]:
     return getattr(request, "param", "github")
+
+
+@pytest.fixture(scope="session")
+def robust_demo__rust_python_abi(request: FixtureRequest) -> Literal["abi3", "cpython"]:
+    return getattr(request, "param", "abi3")
+
+
+@pytest.fixture(scope="session")
+def robust_demo__publish_rust_package(request: FixtureRequest) -> bool:
+    return getattr(request, "param", False)
+
+
+@pytest.fixture(scope="session")
+def robust_demo__rust_project_name(request: FixtureRequest) -> str | None:
+    return getattr(request, "param", None)
+
+
+@pytest.fixture(scope="session")
+def robust_demo__rust_package_name(request: FixtureRequest) -> str | None:
+    return getattr(request, "param", None)
 
 
 @pytest.fixture(scope="session")

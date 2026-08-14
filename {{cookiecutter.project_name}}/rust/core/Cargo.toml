@@ -1,0 +1,10 @@
+[package]
+name = "{{cookiecutter.rust_project_name}}"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = {{cookiecutter.publish_rust_package | lower}}
+
+[lib]
+name = "{{cookiecutter.rust_package_name}}"

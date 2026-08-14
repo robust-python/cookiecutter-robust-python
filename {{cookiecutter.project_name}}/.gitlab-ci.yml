@@ -17,7 +17,6 @@ stages:
   - test
   - security
   - build
-  - release
 
 # Global cache configuration for uv
 .uv-cache: &uv-cache
@@ -312,31 +311,3 @@ pages:
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
       changes: *docs-files
-
-# Test Release Job (TestPyPI)
-test-release-python:
-  stage: release
-  <<: *uv-cache
-  script:
-    - export PYPI_URL=https://test.pypi.org/legacy/
-    - uvx nox -s publish-python
-  rules:
-    - if: $CI_COMMIT_TAG
-  environment:
-    name: test
-    url: https://test.pypi.org/project/{{ cookiecutter.package_name }}/
-
-# Production Release Job (PyPI)
-release-python:
-  stage: release
-  <<: *uv-cache
-  script:
-    - uvx nox -s publish-python
-  rules:
-    - if: $CI_COMMIT_TAG
-  environment:
-    name: production
-    url: https://pypi.org/project/{{ cookiecutter.package_name }}/
-  needs:
-    - test-release-python
-  when: manual

@@ -1,12 +1,9 @@
-[package]
-name = "{{cookiecutter.project_name}}"
+[workspace]
+members = ["core", "python"]
+resolver = "2"
+
+[workspace.package]
 version = "{{cookiecutter.version}}"
 edition = "2021"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-[lib]
-name = "{{cookiecutter.package_name}}"
-crate-type = ["cdylib"]
-
-[dependencies]
-pyo3 = { version = "0.22.0", features = ["extension-module"] }
+license = "{{cookiecutter.license}}"
+repository = "https://{{cookiecutter.repository_host}}/{{cookiecutter.repository_path}}"

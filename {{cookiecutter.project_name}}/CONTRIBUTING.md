@@ -185,6 +185,10 @@ uvx nox -s build-python     # Build package
 uvx nox -t ci               # All CI checks
 ```
 
+## Maintainer Releases
+
+Maintainers prepare releases locally and publish them through protected GitHub environments. See the [release procedure][release-procedure] before you create a `release/*` branch. Do not publish registry files from a pull-request workflow or a local recovery attempt.
+
 ## Getting Help
 
 - Check existing [issues][issues]{% if cookiecutter.repository_provider == 'github' %} and [discussions][discussions]{% endif %}
@@ -212,3 +216,4 @@ _This project was generated from the [cookiecutter-robust-python][cookiecutter-r
 [conventional-commits]: https://www.conventionalcommits.org/
 [pytest-documentation]: https://docs.pytest.org/
 [cookiecutter-robust-python]: https://github.com/robust-python/cookiecutter-robust-python
+[release-procedure]: docs/releasing.md

@@ -73,6 +73,8 @@ This project uses a robust set of tools for development, testing, and quality as
 
 Explore the `noxfile.py` and the project documentation for detailed information on the automated workflow.
 
+Maintainers use the protected [release procedure](docs/releasing.md) to validate on TestPyPI, publish the same artifacts, and backmerge `main` into `develop`.
+
 ## Contributing
 
 (This section should guide contributions _to this specific generated project_, not the template. It should refer to the project's `CODE_OF_CONDUCT.md` and link to a `CONTRIBUTING.md` specific to the project, if you choose to generate one.)

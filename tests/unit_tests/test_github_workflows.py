@@ -1,43 +1,169 @@
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from tests.util import templates_matching
 
 
-@pytest.mark.parametrize(
-    argnames="robust_demo__is_setup",
-    argvalues=[False],
-    indirect=True,
-    ids=["no-setup"]
-)
+def _workflow(robust_demo: Path, name: str) -> dict[str, Any]:
+    return yaml.safe_load((robust_demo / ".github/workflows" / name).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(argnames="robust_demo__is_setup", argvalues=[False], indirect=True, ids=["no-setup"])
 class TestWorkflow:
-    @pytest.mark.parametrize(
-        argnames="robust_demo__add_rust_extension",
-        argvalues=[False],
-        indirect=True,
-        ids=["base"]
-    )
+    @pytest.mark.parametrize(argnames="robust_demo__add_rust_extension", argvalues=[False], indirect=True, ids=["base"])
     @pytest.mark.parametrize(
         argnames="robust_file__path__relative",
         argvalues=templates_matching(".github/workflows/*[!rust].yml"),
         indirect=True,
-        ids=lambda path: path.stem
+        ids=lambda path: path.stem,
     )
     def test_workflow_basic_loading_with_python(self, robust_yaml: dict[str, Any]) -> None:
         assert robust_yaml
 
     @pytest.mark.parametrize(
-        argnames="robust_demo__add_rust_extension",
-        argvalues=[True],
-        indirect=True,
-        ids=["maturin"]
+        argnames="robust_demo__add_rust_extension", argvalues=[True], indirect=True, ids=["maturin"]
     )
     @pytest.mark.parametrize(
         argnames="robust_file__path__relative",
         argvalues=templates_matching(".github/workflows/*.yml"),
         indirect=True,
-        ids=lambda path: path.stem
+        ids=lambda path: path.stem,
     )
     def test_workflow_basic_loading_with_maturin(self, robust_yaml: dict[str, Any]) -> None:
         assert robust_yaml
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_release_check_is_read_only(robust_demo: Path) -> None:
+    workflow = _workflow(robust_demo, "release-check.yml")
+
+    assert workflow["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_release_check_builds_only_release_pull_requests(robust_demo: Path) -> None:
+    workflow = _workflow(robust_demo, "release-check.yml")
+
+    assert workflow["jobs"]["build"]["if"] == "startsWith(github.head_ref, 'release/')"
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_release_check_delegates_immutable_build(robust_demo: Path) -> None:
+    build = _workflow(robust_demo, "release-check.yml")["jobs"]["build"]
+
+    assert (build["uses"], build["with"]) == (
+        "./.github/workflows/release-build.yml",
+        {
+            "ref": "${{ github.event.pull_request.head.sha }}",
+            "artifact-prefix": "release-check",
+        },
+    )
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_finalize_release_orders_python_publication(robust_demo: Path) -> None:
+    jobs = _workflow(robust_demo, "finalize-release.yml")["jobs"]
+
+    assert {
+        "testpypi": jobs["testpypi"]["needs"],
+        "tag": jobs["tag"]["needs"],
+        "pypi": jobs["pypi"]["needs"],
+        "github-release": jobs["github-release"]["needs"],
+        "backmerge": jobs["backmerge"]["needs"],
+    } == {
+        "testpypi": ["resolve", "bundle"],
+        "tag": ["resolve", "testpypi"],
+        "pypi": ["resolve", "tag"],
+        "github-release": ["resolve", "pypi"],
+        "backmerge": ["resolve", "github-release"],
+    }
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+@pytest.mark.parametrize(
+    ("job_name", "environment", "permissions"),
+    [
+        ("testpypi", "testpypi", {"contents": "read", "id-token": "write"}),
+        ("tag", "release-tag", {"contents": "write"}),
+        ("pypi", "pypi", {"contents": "read", "id-token": "write"}),
+    ],
+)
+def test_finalize_release_protected_job_permissions(
+    robust_demo: Path,
+    job_name: str,
+    environment: str,
+    permissions: dict[str, str],
+) -> None:
+    job = _workflow(robust_demo, "finalize-release.yml")["jobs"][job_name]
+
+    assert (job["environment"], job["permissions"]) == (environment, permissions)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+@pytest.mark.parametrize("robust_demo__publish_rust_package", [False, True], indirect=True)
+def test_finalize_release_optional_crates_job(
+    robust_demo: Path,
+    robust_demo__publish_rust_package: bool,
+) -> None:
+    jobs = _workflow(robust_demo, "finalize-release.yml")["jobs"]
+
+    assert ("crates-io" in jobs) is robust_demo__publish_rust_package
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+@pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
+def test_finalize_release_orders_crates_before_pypi(robust_demo: Path) -> None:
+    jobs = _workflow(robust_demo, "finalize-release.yml")["jobs"]
+
+    assert (jobs["crates-io"]["needs"], jobs["pypi"]["needs"]) == (
+        ["resolve", "tag"],
+        ["resolve", "tag", "crates-io"],
+    )
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_finalize_release_uses_ephemeral_github_token(robust_demo: Path) -> None:
+    jobs = _workflow(robust_demo, "finalize-release.yml")["jobs"]
+
+    assert (jobs["github-release"]["steps"][-1]["env"], jobs["backmerge"]["steps"][-1]["env"]["GH_TOKEN"]) == (
+        {"GH_TOKEN": "${{ github.token }}"},
+        "${{ github.token }}",
+    )
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_finalize_release_has_no_pat_or_app_credentials(robust_demo: Path) -> None:
+    workflow_text = json.dumps(_workflow(robust_demo, "finalize-release.yml")).upper()
+
+    assert all(marker not in workflow_text for marker in ("PERSONAL_ACCESS_TOKEN", "APP_PRIVATE_KEY", "APP_ID"))
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_finalize_release_backmerge_contract(robust_demo: Path) -> None:
+    job = _workflow(robust_demo, "finalize-release.yml")["jobs"]["backmerge"]
+
+    assert (job["permissions"], job["steps"][-1]["env"]) == (
+        {"contents": "write", "pull-requests": "write"},
+        {"GH_TOKEN": "${{ github.token }}", "TAG": "${{ needs.resolve.outputs.tag }}"},
+    )
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+@pytest.mark.parametrize("old_workflow", ["prepare-release.yml", "release-python.yml"])
+def test_old_release_workflows_are_removed(robust_demo: Path, old_workflow: str) -> None:
+    assert not (robust_demo / ".github/workflows" / old_workflow).exists()

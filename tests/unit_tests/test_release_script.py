@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 import tarfile
 import urllib.error
@@ -249,6 +250,23 @@ def test__load_artifact_manifest_with_non_object(
         generated_release_module._load_artifact_manifest(path)
 
 
+@pytest.mark.parametrize(
+    "filename",
+    ["../release.whl", "subdir/release.whl", "subdir\\release.whl", ".", "C:\\release.whl"],
+)
+def test__load_artifact_manifest_with_unsafe_filename(
+    generated_release_module: ModuleType,
+    artifact_manifest: Path,
+    filename: str,
+) -> None:
+    payload = json.loads(artifact_manifest.read_text(encoding="utf-8"))
+    payload["files"][0]["filename"] = filename
+    artifact_manifest.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(generated_release_module.ArtifactError):
+        generated_release_module._load_artifact_manifest(artifact_manifest)
+
+
 def test_main_extract_notes_with_default_path(
     generated_release_module: ModuleType,
     tmp_path: Path,
@@ -342,26 +360,763 @@ def test_compare_registry_artifacts_with_missing_release(
     assert {state.value for state in states.values()} == {"missing"}
 
 
-def test__validate_contextual_tag_with_matching(
+def test_prepare_release_with_failed_bump_preserves_evidence(
     generated_release_module: ModuleType,
+    tmp_path: Path,
     monkeypatch: MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("GITHUB_REF_TYPE", "tag")
-    monkeypatch.setenv("GITHUB_REF_NAME", "v1.2.3")
+    commit = "a" * 40
+    calls: list[tuple[str, ...]] = []
 
-    generated_release_module._validate_contextual_tag(
-        generated_release_module.ReleaseVersion.from_python("1.2.3"),
+    def record_git(*arguments: str, **_kwargs: object) -> str:
+        calls.append(arguments)
+        if arguments[:3] == ("show-ref", "--verify", "--quiet"):
+            raise subprocess.CalledProcessError(1, arguments)
+        return ""
+
+    def fail_bump(_request: str, _repo: Path) -> None:
+        raise generated_release_module.InvalidVersionError("bump failed")
+
+    monkeypatch.setattr(generated_release_module, "_require_clean_synchronized_develop", lambda _repo: commit)
+    monkeypatch.setattr(
+        generated_release_module,
+        "_next_version",
+        lambda _request, _repo: generated_release_module.ReleaseVersion.from_python("1.2.3"),
+    )
+    monkeypatch.setattr(generated_release_module, "_git", record_git)
+    monkeypatch.setattr(generated_release_module, "_bump_with_commitizen", fail_bump)
+
+    with pytest.raises(generated_release_module.ReleasePreparationError):
+        generated_release_module.prepare_release("1.2.3", tmp_path)
+
+    flattened = [argument for call in calls for argument in call]
+    assert (
+        ("checkout", "-b", "release/1.2.3", commit) in calls,
+        "--hard" not in flattened,
+        "-fd" not in flattened,
+        "--all" not in flattened,
+        not any(call[:2] == ("branch", "-D") for call in calls),
+        not any(call[:1] == ("checkout",) and "-b" not in call for call in calls),
+    ) == (True, True, True, True, True, True)
+
+
+@pytest.mark.parametrize("kind", ["wheel", "sdist", "all"])
+def test_main_build_with_kind(
+    generated_release_module: ModuleType,
+    monkeypatch: MonkeyPatch,
+    kind: str,
+) -> None:
+    received: list[object] = []
+
+    def record_build(*arguments: object) -> list[object]:
+        received.extend(arguments)
+        return []
+
+    monkeypatch.setattr(generated_release_module, "build_release", record_build)
+
+    status = generated_release_module.main(["build", "--kind", kind])
+
+    assert (status, received[:2]) == (
+        0,
+        [generated_release_module.Path("dist"), generated_release_module.BuildKind(kind)],
     )
 
 
-def test__validate_contextual_tag_with_mismatch(
+@pytest.mark.parametrize("arguments", [["build"], ["build", "--kind", "binary"]])
+def test_main_build_with_invalid_arguments(
     generated_release_module: ModuleType,
+    arguments: list[str],
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        generated_release_module.main(arguments)
+
+    assert raised.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("event_kind", "fields"),
+    [
+        ("pull_request", {"branch": "release/1.2.3"}),
+        ("workflow_dispatch", {"version_text": "1.2.3"}),
+        ("push", {"tag": "v1.2.3"}),
+    ],
+)
+def test_resolve_release_identity_with_explicit_event(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    event_kind: str,
+    fields: dict[str, str],
+) -> None:
+    commit = "b" * 40
+
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        if arguments == ("rev-parse", "HEAD") or arguments[-1].endswith("^{commit}"):
+            return commit
+        raise AssertionError(arguments)
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+    monkeypatch.setattr(
+        generated_release_module,
+        "read_project_version",
+        lambda _repo: generated_release_module.ReleaseVersion.from_python("1.2.3"),
+    )
+
+    identity = generated_release_module.resolve_release_identity(
+        generated_release_module.ReleaseEventKind(event_kind),
+        commit,
+        repo=tmp_path,
+        **fields,
+    )
+    output = tmp_path / event_kind / "output"
+    generated_release_module.write_release_identity(identity, output)
+
+    assert output.read_text(encoding="utf-8") == (f"version=1.2.3\ncargo_version=1.2.3\ncommit={commit}\ntag=v1.2.3\n")
+
+
+def test_write_release_identity_with_cargo_prerelease_version(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+) -> None:
+    commit = "b" * 40
+    identity = generated_release_module.ReleaseIdentity(
+        version=generated_release_module.ReleaseVersion.from_python("1.2.3rc4"),
+        tag="v1.2.3rc4",
+        commit=commit,
+    )
+    output = tmp_path / "output"
+
+    generated_release_module.write_release_identity(identity, output)
+
+    assert output.read_text(encoding="utf-8") == (
+        f"version=1.2.3rc4\ncargo_version=1.2.3-rc.4\ncommit={commit}\ntag=v1.2.3rc4\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("event_kind", "fields", "expected_error"),
+    [
+        ("pull_request", {"branch": "feature/not-release"}, "RepositoryStateError"),
+        (
+            "workflow_dispatch",
+            {"version_text": "1.2.3", "branch": "release/1.2.4"},
+            "VersionMismatchError",
+        ),
+        ("push", {"tag": "v1.2.4"}, "TagConflictError"),
+    ],
+)
+def test_resolve_release_identity_with_invalid_relation(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    event_kind: str,
+    fields: dict[str, str],
+    expected_error: str,
+) -> None:
+    commit = "c" * 40
+
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        if arguments == ("rev-parse", "HEAD") or arguments == ("rev-parse", f"{commit}^{{commit}}"):
+            return commit
+        if arguments[0:1] == ("rev-parse",) and arguments[1].startswith("refs/tags/"):
+            return "d" * 40
+        raise AssertionError(arguments)
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+
+    with pytest.raises(getattr(generated_release_module, expected_error)):
+        generated_release_module.resolve_release_identity(
+            generated_release_module.ReleaseEventKind(event_kind),
+            commit,
+            repo=tmp_path,
+            **fields,
+        )
+
+
+def test_inspect_crate_version_with_missing(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
     monkeypatch: MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("GITHUB_REF_TYPE", "tag")
-    monkeypatch.setenv("GITHUB_REF_NAME", "v1.2.4")
+    archive = tmp_path / "crate.crate"
+    archive.write_bytes(b"crate")
 
-    with pytest.raises(generated_release_module.VersionMismatchError):
-        generated_release_module._validate_contextual_tag(
+    def raise_not_found(*_args: object, **_kwargs: object) -> None:
+        raise urllib.error.HTTPError("https://crates.io", 404, "Not Found", Message(), None)
+
+    monkeypatch.setattr(generated_release_module.urllib.request, "urlopen", raise_not_found)
+
+    state = generated_release_module.inspect_crate_version(
+        "crate",
+        generated_release_module.ReleaseVersion.from_python("1.2.3"),
+        archive,
+    )
+
+    assert state is generated_release_module.CrateVersionState.MISSING
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_error"),
+    [
+        (urllib.error.HTTPError("https://crates.io", 503, "Unavailable", Message(), None), "RegistryTransportError"),
+        (urllib.error.URLError("timeout"), "RegistryTransportError"),
+    ],
+)
+def test_inspect_crate_version_with_transient_failure(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    error: Exception,
+    expected_error: str,
+) -> None:
+    archive = tmp_path / "crate.crate"
+    archive.write_bytes(b"crate")
+
+    def raise_error(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(generated_release_module.urllib.request, "urlopen", raise_error)
+
+    with pytest.raises(getattr(generated_release_module, expected_error)):
+        generated_release_module.inspect_crate_version(
+            "crate",
             generated_release_module.ReleaseVersion.from_python("1.2.3"),
+            archive,
         )
+
+
+@pytest.mark.parametrize("payload", [{}, {"version": {}}, {"version": {"checksum": "not-a-checksum"}}])
+def test_inspect_crate_version_with_invalid_schema(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    payload: dict[str, object],
+) -> None:
+    archive = tmp_path / "crate.crate"
+    archive.write_bytes(b"crate")
+    response = io.BytesIO(json.dumps(payload).encode())
+    monkeypatch.setattr(
+        generated_release_module.urllib.request,
+        "urlopen",
+        lambda *_args, **_kwargs: contextlib.closing(response),
+    )
+
+    with pytest.raises(generated_release_module.RegistryResponseError):
+        generated_release_module.inspect_crate_version(
+            "crate",
+            generated_release_module.ReleaseVersion.from_python("1.2.3"),
+            archive,
+        )
+
+
+@pytest.mark.parametrize(("matches", "expected"), [(True, "identical"), (False, "conflict")])
+def test_inspect_crate_version_with_remote_checksum(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    matches: bool,
+    expected: str,
+) -> None:
+    archive = tmp_path / "crate.crate"
+    archive.write_bytes(b"crate")
+    checksum = sha256(archive.read_bytes()).hexdigest() if matches else "0" * 64
+    response = io.BytesIO(json.dumps({"version": {"checksum": checksum}}).encode())
+    monkeypatch.setattr(
+        generated_release_module.urllib.request,
+        "urlopen",
+        lambda *_args, **_kwargs: contextlib.closing(response),
+    )
+
+    state = generated_release_module.inspect_crate_version(
+        "crate",
+        generated_release_module.ReleaseVersion.from_python("1.2.3"),
+        archive,
+    )
+
+    assert state.value == expected
+
+
+def test_main_crate_state_with_conflict_writes_output_and_fails(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    archive = tmp_path / "crate.crate"
+    archive.write_bytes(b"crate")
+    output = tmp_path / "github-output"
+    monkeypatch.setattr(
+        generated_release_module,
+        "inspect_crate_version",
+        lambda *_args: generated_release_module.CrateVersionState.CONFLICT,
+    )
+
+    status = generated_release_module.main(["crate-state", "crate", "1.2.3", str(archive), str(output)])
+
+    assert (status, output.read_text(encoding="utf-8")) == (1, "state=conflict\n")
+
+
+@pytest.mark.parametrize(
+    ("override", "raises_conflict"),
+    [
+        ({}, False),
+        ({"name": "different"}, True),
+        ({"body": "different"}, True),
+        ({"assets": []}, True),
+        ({"draft": True}, True),
+    ],
+)
+def test_ensure_immutable_github_release_with_existing_release(
+    generated_release_module: ModuleType,
+    artifact_manifest: Path,
+    release_wheel: Path,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    override: dict[str, object],
+    raises_conflict: bool,
+) -> None:
+    commit = "a" * 40
+    notes = tmp_path / "notes.md"
+    notes.write_text("Exact notes.\n", encoding="utf-8")
+    manifest = json.loads(artifact_manifest.read_text(encoding="utf-8"))
+    local_file = manifest["files"][0]
+    manifest["source_commit"] = commit
+    artifact_manifest.write_text(json.dumps(manifest), encoding="utf-8")
+    payload: dict[str, object] = {
+        "tag_name": "v1.2.3",
+        "name": "v1.2.3",
+        "body": "Exact notes.\n",
+        "draft": False,
+        "prerelease": False,
+        "assets": [
+            {
+                "name": release_wheel.name,
+                "size": local_file["size"],
+                "digest": f"sha256:{local_file['sha256']}",
+            }
+        ],
+    }
+    payload.update(override)
+    checked_calls: list[tuple[str, ...]] = []
+
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        if arguments == ("cat-file", "-t", "refs/tags/v1.2.3"):
+            return "tag"
+        return commit
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_process",
+        lambda *_args: subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
+    )
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_checked",
+        lambda command, _repo: checked_calls.append(tuple(command)) or "",
+    )
+
+    if raises_conflict:
+        with pytest.raises(generated_release_module.GitHubReleaseConflictError):
+            generated_release_module.ensure_immutable_github_release(
+                "v1.2.3", commit, "v1.2.3", notes, artifact_manifest, tmp_path, tmp_path
+            )
+        result = None
+    else:
+        result = generated_release_module.ensure_immutable_github_release(
+            "v1.2.3", commit, "v1.2.3", notes, artifact_manifest, tmp_path, tmp_path
+        )
+
+    assert (result, checked_calls) == (False if not raises_conflict else None, [])
+
+
+def test_ensure_immutable_github_release_with_missing_creates_without_clobber(
+    generated_release_module: ModuleType,
+    artifact_manifest: Path,
+    release_wheel: Path,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    commit = "a" * 40
+    notes = tmp_path / "notes.md"
+    notes.write_text("Exact notes.\n", encoding="utf-8")
+    manifest = json.loads(artifact_manifest.read_text(encoding="utf-8"))
+    manifest["source_commit"] = commit
+    artifact_manifest.write_text(json.dumps(manifest), encoding="utf-8")
+    checked_calls: list[tuple[str, ...]] = []
+
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        if arguments == ("cat-file", "-t", "refs/tags/v1.2.3"):
+            return "tag"
+        return commit
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_process",
+        lambda *_args: subprocess.CompletedProcess([], 1, "", "HTTP 404 Not Found"),
+    )
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_checked",
+        lambda command, _repo: checked_calls.append(tuple(command)) or "",
+    )
+
+    created = generated_release_module.ensure_immutable_github_release(
+        "v1.2.3", commit, "v1.2.3", notes, artifact_manifest, tmp_path, tmp_path
+    )
+
+    assert (created, checked_calls[0][:4], "--clobber" not in checked_calls[0], "edit" not in checked_calls[0]) == (
+        True,
+        ("gh", "release", "create", "v1.2.3"),
+        True,
+        True,
+    )
+
+
+def test_ensure_immutable_github_release_with_missing_prerelease_sets_flag(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    commit = "a" * 40
+    notes = tmp_path / "notes.md"
+    notes.write_text("Release candidate.\n", encoding="utf-8")
+    checked_calls: list[tuple[str, ...]] = []
+
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        if arguments == ("cat-file", "-t", "refs/tags/v1.2.3rc1"):
+            return "tag"
+        return commit
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+    monkeypatch.setattr(
+        generated_release_module,
+        "_manifest_release_assets",
+        lambda *_args: (generated_release_module.ReleaseVersion.from_python("1.2.3rc1"), {}),
+    )
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_process",
+        lambda *_args: subprocess.CompletedProcess([], 1, "", "HTTP 404 Not Found"),
+    )
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_checked",
+        lambda command, _repo: checked_calls.append(tuple(command)) or "",
+    )
+
+    created = generated_release_module.ensure_immutable_github_release(
+        "v1.2.3rc1",
+        commit,
+        "v1.2.3rc1",
+        notes,
+        tmp_path / "manifest.json",
+        tmp_path,
+        tmp_path,
+    )
+
+    assert (created, checked_calls[0][-1]) == (True, "--prerelease")
+
+
+@pytest.mark.parametrize(("remote_prerelease", "raises_conflict"), [(True, False), (False, True)])
+def test_ensure_immutable_github_release_with_existing_prerelease(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    remote_prerelease: bool,
+    raises_conflict: bool,
+) -> None:
+    commit = "a" * 40
+    notes = tmp_path / "notes.md"
+    notes.write_text("Release candidate.\n", encoding="utf-8")
+    payload = {
+        "tag_name": "v1.2.3rc1",
+        "name": "v1.2.3rc1",
+        "body": "Release candidate.\n",
+        "draft": False,
+        "prerelease": remote_prerelease,
+        "assets": [],
+    }
+
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        if arguments == ("cat-file", "-t", "refs/tags/v1.2.3rc1"):
+            return "tag"
+        return commit
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+    monkeypatch.setattr(
+        generated_release_module,
+        "_manifest_release_assets",
+        lambda *_args: (generated_release_module.ReleaseVersion.from_python("1.2.3rc1"), {}),
+    )
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_process",
+        lambda *_args: subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
+    )
+
+    if raises_conflict:
+        with pytest.raises(generated_release_module.GitHubReleaseConflictError):
+            generated_release_module.ensure_immutable_github_release(
+                "v1.2.3rc1",
+                commit,
+                "v1.2.3rc1",
+                notes,
+                tmp_path / "manifest.json",
+                tmp_path,
+                tmp_path,
+            )
+        result = None
+    else:
+        result = generated_release_module.ensure_immutable_github_release(
+            "v1.2.3rc1",
+            commit,
+            "v1.2.3rc1",
+            notes,
+            tmp_path / "manifest.json",
+            tmp_path,
+            tmp_path,
+        )
+
+    assert result is (None if raises_conflict else False)
+
+
+@pytest.mark.parametrize(
+    "pull_requests",
+    [
+        [
+            {
+                "number": 1,
+                "state": "OPEN",
+                "headRefOid": "wrong",
+                "baseRefName": "develop",
+                "headRefName": "backmerge/v1.2.3",
+            }
+        ],
+        [
+            {
+                "number": 1,
+                "state": "OPEN",
+                "headRefOid": "merge",
+                "baseRefName": "main",
+                "headRefName": "backmerge/v1.2.3",
+            }
+        ],
+        [
+            {
+                "number": 1,
+                "state": "CLOSED",
+                "headRefOid": "merge",
+                "baseRefName": "develop",
+                "headRefName": "backmerge/v1.2.3",
+            }
+        ],
+        [
+            {
+                "number": number,
+                "state": "OPEN",
+                "headRefOid": "merge",
+                "baseRefName": "develop",
+                "headRefName": "backmerge/v1.2.3",
+            }
+            for number in (1, 2)
+        ],
+    ],
+)
+def test__verify_existing_backmerge_with_nonmatching_open_pull_request(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    pull_requests: list[dict[str, object]],
+) -> None:
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        if arguments[:2] == ("rev-parse", "origin/backmerge/v1.2.3^{commit}"):
+            return "merge"
+        if arguments[:1] == ("rev-list",):
+            return "merge develop-parent release"
+        if arguments[:1] == ("merge-tree",) or arguments == ("rev-parse", "merge^{tree}"):
+            return "tree"
+        return ""
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+    monkeypatch.setattr(generated_release_module, "_run_checked", lambda *_args: json.dumps(pull_requests))
+
+    with pytest.raises(generated_release_module.BackmergeConflictError):
+        generated_release_module._verify_existing_backmerge("backmerge/v1.2.3", "release", tmp_path)
+
+
+def test__verify_existing_backmerge_with_exact_open_pull_request(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    commands: list[tuple[str, ...]] = []
+
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        commands.append(arguments)
+        if arguments[:2] == ("rev-parse", "origin/backmerge/v1.2.3^{commit}"):
+            return "merge"
+        if arguments[:1] == ("rev-list",):
+            return "merge develop-parent release"
+        if arguments[:1] == ("merge-tree",) or arguments == ("rev-parse", "merge^{tree}"):
+            return "tree"
+        return ""
+
+    def return_prs(command: tuple[str, ...], _repo: Path) -> str:
+        commands.append(tuple(command))
+        return json.dumps(
+            [
+                {
+                    "number": 1,
+                    "state": "OPEN",
+                    "headRefOid": "merge",
+                    "baseRefName": "develop",
+                    "headRefName": "backmerge/v1.2.3",
+                }
+            ]
+        )
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+    monkeypatch.setattr(generated_release_module, "_run_checked", return_prs)
+
+    exists = generated_release_module._verify_existing_backmerge("backmerge/v1.2.3", "release", tmp_path)
+
+    assert (exists, ("merge-tree", "--write-tree", "develop-parent", "release") in commands, commands[-1]) == (
+        True,
+        True,
+        (
+            "gh",
+            "pr",
+            "list",
+            "--state",
+            "all",
+            "--head",
+            "backmerge/v1.2.3",
+            "--json",
+            "number,state,headRefOid,baseRefName,headRefName",
+        ),
+    )
+
+
+def test__verify_existing_backmerge_with_different_merge_tree(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        if arguments[:2] == ("rev-parse", "origin/backmerge/v1.2.3^{commit}"):
+            return "merge"
+        if arguments[:1] == ("rev-list",):
+            return "merge develop-parent release"
+        if arguments[:1] == ("merge-tree",):
+            return "expected-tree"
+        if arguments == ("rev-parse", "merge^{tree}"):
+            return "tampered-tree"
+        return ""
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+
+    with pytest.raises(generated_release_module.BackmergeConflictError):
+        generated_release_module._verify_existing_backmerge("backmerge/v1.2.3", "release", tmp_path)
+
+
+def test__verify_existing_backmerge_without_pull_request(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    def return_git(*arguments: str, **_kwargs: object) -> str:
+        if arguments[:2] == ("rev-parse", "origin/backmerge/v1.2.3^{commit}"):
+            return "merge"
+        if arguments[:1] == ("rev-list",):
+            return "merge develop-parent release"
+        if arguments[:1] == ("merge-tree",) or arguments == ("rev-parse", "merge^{tree}"):
+            return "tree"
+        return ""
+
+    monkeypatch.setattr(generated_release_module, "_git", return_git)
+    monkeypatch.setattr(generated_release_module, "_run_checked", lambda *_args: "[]")
+
+    exists = generated_release_module._verify_existing_backmerge("backmerge/v1.2.3", "release", tmp_path)
+
+    assert exists is False
+
+
+def test_open_release_backmerge_with_exact_remote_branch_without_pull_request(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    commands: list[tuple[str, ...]] = []
+    monkeypatch.setattr(generated_release_module, "_require_released_commit", lambda *_args: ("release", "v1.2.3"))
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_process",
+        lambda *_args: subprocess.CompletedProcess([], 0, "remote", ""),
+    )
+    monkeypatch.setattr(generated_release_module, "_verify_existing_backmerge", lambda *_args: False)
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_checked",
+        lambda command, _repo: commands.append(tuple(command)) or "",
+    )
+
+    created = generated_release_module.open_release_backmerge("1.2.3", "release", tmp_path)
+
+    assert (created, commands) == (
+        True,
+        [
+            (
+                "gh",
+                "pr",
+                "create",
+                "--base",
+                "develop",
+                "--head",
+                "backmerge/v1.2.3",
+                "--title",
+                "chore: backmerge v1.2.3 into develop",
+                "--body",
+                "Backmerge the released main branch into develop after v1.2.3.",
+            )
+        ],
+    )
+
+
+def test_open_release_backmerge_pushes_without_force(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def record_git(*arguments: str, **_kwargs: object) -> str:
+        calls.append(arguments)
+        if arguments[:3] == ("show-ref", "--verify", "--quiet"):
+            raise subprocess.CalledProcessError(1, arguments)
+        if arguments == ("status", "--porcelain"):
+            return ""
+        if arguments[:1] == ("rev-list",):
+            return "merge develop-parent release"
+        return ""
+
+    monkeypatch.setattr(generated_release_module, "_require_released_commit", lambda *_args: ("release", "v1.2.3"))
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_process",
+        lambda *_args: subprocess.CompletedProcess([], 2, "", ""),
+    )
+    monkeypatch.setattr(generated_release_module, "_git", record_git)
+    monkeypatch.setattr(generated_release_module, "_run_checked", lambda *_args: "")
+
+    created = generated_release_module.open_release_backmerge("1.2.3", "release", tmp_path)
+
+    assert (
+        created,
+        ("push", "origin", "backmerge/v1.2.3") in calls,
+        not any("force" in part for call in calls for part in call),
+    ) == (
+        True,
+        True,
+        True,
+    )

@@ -19,6 +19,7 @@ publish = false
 [lib]
 name = "{{cookiecutter.package_name}}"
 crate-type = ["cdylib"]
+test = false
 
 [dependencies]
 {{cookiecutter.rust_package_name}} = { package = "{{cookiecutter.rust_project_name}}", path = "../core" }

@@ -40,6 +40,7 @@ def test_rust_python_binding_name_mapping(robust_demo: Path) -> None:
         "robust-python-demo-maturin-python",
         "robust_python_demo_maturin",
     )
+    assert manifest["lib"]["test"] is False
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

@@ -204,6 +204,7 @@ def _run_checked(command: Sequence[str], repo: Path = REPO_ROOT) -> str:
         cwd=repo,
         check=True,
         text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )

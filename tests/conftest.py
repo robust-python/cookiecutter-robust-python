@@ -57,7 +57,10 @@ def robust_file__path__relative(request: FixtureRequest) -> str:
 
 @pytest.fixture(scope="session")
 def robust_demo(
-    robust_demo__path: Path, robust_demo__extra_context: dict[str, Any], robust_demo__is_setup: bool
+    robust_demo__path: Path,
+    robust_demo__extra_context: dict[str, Any],
+    robust_demo__is_setup: bool,
+    robust_demo__cookiecutter_config_file: Path,
 ) -> Path:
     cookiecutter(
         str(REPO_FOLDER),
@@ -65,19 +68,37 @@ def robust_demo(
         overwrite_if_exists=True,
         output_dir=str(robust_demo__path.parent),
         extra_context=robust_demo__extra_context,
+        config_file=str(robust_demo__cookiecutter_config_file),
     )
     if robust_demo__is_setup:
-        subprocess.run(  # noqa: S603
+        subprocess.run(
             ["nox", "-s", "setup-git"],  # noqa: S607
             cwd=robust_demo__path,
             capture_output=True,
         )
-        subprocess.run(  # noqa: S603
+        subprocess.run(
             ["nox", "-s", "setup-venv"],  # noqa: S607
             cwd=robust_demo__path,
             capture_output=True,
         )
     return robust_demo__path
+
+
+@pytest.fixture(scope="session")
+def robust_demo__cookiecutter_config_file(demos_folder: Path) -> Path:
+    state_folder = demos_folder / ".cookiecutter"
+    config_file = state_folder / "config.yaml"
+    state_folder.mkdir(parents=True)
+    config_file.write_text(
+        yaml.safe_dump(
+            {
+                "cookiecutters_dir": str(state_folder / "templates"),
+                "replay_dir": str(state_folder / "replay"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    return config_file
 
 
 @pytest.fixture(scope="session")

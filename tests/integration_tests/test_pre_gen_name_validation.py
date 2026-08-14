@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 import toml
+import yaml
 from cookiecutter.exceptions import FailedHookException
 from cookiecutter.main import cookiecutter
 
@@ -10,11 +11,24 @@ from tests.constants import REPO_FOLDER
 
 
 def _render(tmp_path: Path, extra_context: dict[str, Any]) -> Path:
+    state_folder = tmp_path / ".cookiecutter"
+    config_file = state_folder / "config.yaml"
+    state_folder.mkdir()
+    config_file.write_text(
+        yaml.safe_dump(
+            {
+                "cookiecutters_dir": str(state_folder / "templates"),
+                "replay_dir": str(state_folder / "replay"),
+            }
+        ),
+        encoding="utf-8",
+    )
     cookiecutter(
         str(REPO_FOLDER),
         no_input=True,
         output_dir=str(tmp_path),
         extra_context=extra_context,
+        config_file=str(config_file),
     )
     project_name = str(extra_context.get("project_name", "robust-python-demo"))
     return tmp_path / project_name

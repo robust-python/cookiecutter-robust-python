@@ -49,7 +49,7 @@ The workflow records artifact hashes before publication. A rerun skips an existi
 - Bad, because publication is not atomic: the tag and Rust crate can exist before a later PyPI failure.
 - Bad, because workflow artifacts expire and a byte-identical recovery rebuild is not guaranteed.
 - Bad, because protected-environment reviewers are unavailable for private repositories on some GitHub plans.
-- Bad, because immutable action pins, native build minutes, macOS and preview ARM runners, and retained artifacts add operating cost.
+- Bad, because action version-tag maintenance, native build minutes, macOS and preview ARM runners, and retained artifacts add operating cost.
 - Bad, because the custom release tool and its narrow metadata and registry parsers require continued maintenance.
 - Neutral, because the hash manifest is an integrity check, not signed provenance, an SBOM, or an artifact attestation.
 

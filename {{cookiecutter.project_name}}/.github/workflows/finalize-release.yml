@@ -36,13 +36,13 @@ jobs:
       tag: {{ "${{ steps.release-pr.outputs.tag || steps.release-dispatch.outputs.tag || steps.release-tag.outputs.tag }}" }}
     steps:
       - name: Check out the requested release commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: {{ "${{ github.event.pull_request.merge_commit_sha || inputs.commit || github.sha }}" }}
           fetch-depth: 0
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@v6
 
       - name: Resolve merged pull request identity
         id: release-pr
@@ -65,13 +65,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the exact release commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: {{ "${{ needs.resolve.outputs.commit }}" }}
           fetch-depth: 0
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@v6
 
       - name: Validate versions, locks, changelog, and tag state
         env:
@@ -95,15 +95,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the exact release commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: {{ "${{ needs.resolve.outputs.commit }}" }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@v6
 
       - name: Download every native artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4
         with:
           pattern: release-final-*
           path: dist
@@ -116,7 +116,7 @@ jobs:
         run: uv run --locked nox -s write-artifact-manifest -- dist release-artifacts.json
 
       - name: Upload the immutable release bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4
         with:
           name: release-bundle-{{ "${{ needs.resolve.outputs.tag }}" }}
           path: |
@@ -135,15 +135,15 @@ jobs:
       id-token: write
     steps:
       - name: Check out the exact release commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: {{ "${{ needs.resolve.outputs.commit }}" }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@v6
 
       - name: Download the immutable release bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4
         with:
           name: release-bundle-{{ "${{ needs.resolve.outputs.tag }}" }}
 
@@ -168,13 +168,13 @@ jobs:
       contents: write
     steps:
       - name: Check out the exact release commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: {{ "${{ needs.resolve.outputs.commit }}" }}
           fetch-depth: 0
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@v6
 
       - name: Create or verify the annotated tag
         run: uv run --locked nox -s finalize-release -- "{{ "${{ needs.resolve.outputs.version }}" }}" "{{ "${{ needs.resolve.outputs.commit }}" }}"
@@ -193,12 +193,12 @@ jobs:
       id-token: write
     steps:
       - name: Check out the exact release commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: {{ "${{ needs.resolve.outputs.commit }}" }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@v6
 
       - name: Package the core crate
         run: cargo package --locked --manifest-path rust/Cargo.toml --package "{{ cookiecutter.rust_project_name }}"
@@ -213,7 +213,7 @@ jobs:
       - name: Authenticate with crates.io
         if: steps.crate.outputs.state == 'missing'
         id: crates-auth
-        uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
+        uses: rust-lang/crates-io-auth-action@v1
 
       - name: Publish the core crate
         if: steps.crate.outputs.state == 'missing'
@@ -237,15 +237,15 @@ jobs:
       id-token: write
     steps:
       - name: Check out the exact release commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: {{ "${{ needs.resolve.outputs.commit }}" }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@v6
 
       - name: Download the tested release bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4
         with:
           name: release-bundle-{{ "${{ needs.resolve.outputs.tag }}" }}
 
@@ -270,15 +270,15 @@ jobs:
       contents: write
     steps:
       - name: Check out the exact release commit
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: {{ "${{ needs.resolve.outputs.commit }}" }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@v6
 
       - name: Download the tested release bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4
         with:
           name: release-bundle-{{ "${{ needs.resolve.outputs.tag }}" }}
 
@@ -299,13 +299,13 @@ jobs:
       pull-requests: write
     steps:
       - name: Check out develop with full history
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           ref: develop
           fetch-depth: 0
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@v6
 
       - name: Create or verify the backmerge pull request
         env:

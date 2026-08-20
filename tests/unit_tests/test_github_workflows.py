@@ -16,7 +16,7 @@ _SUPPORTED_GITHUB_RUNNERS = {
     "macos-15-intel",
     "windows-latest",
 }
-_IMMUTABLE_ACTION_REFERENCE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+_VERSIONED_ACTION_REFERENCE = re.compile(r"^[^@]+@(?:v\d+(?:\.\d+)*|stable|release/v\d+)$")
 
 
 def _workflow(robust_demo: Path, name: str) -> dict[str, Any]:
@@ -212,8 +212,11 @@ def test_release_build_uses_supported_runner_labels(robust_demo: Path) -> None:
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
-@pytest.mark.parametrize("workflow_name", ["release-check.yml", "release-build.yml", "finalize-release.yml"])
-def test_release_workflow_actions_use_immutable_pins(robust_demo: Path, workflow_name: str) -> None:
+@pytest.mark.parametrize(
+    "workflow_name",
+    [path.name for path in templates_matching(".github/workflows/*.yml")],
+)
+def test_generated_workflow_actions_use_version_references(robust_demo: Path, workflow_name: str) -> None:
     workflow = _workflow(robust_demo, workflow_name)
     references = [
         step["uses"].split(" #", maxsplit=1)[0]
@@ -222,7 +225,7 @@ def test_release_workflow_actions_use_immutable_pins(robust_demo: Path, workflow
         if "uses" in step and not step["uses"].startswith("./")
     ]
 
-    assert (bool(references), all(_IMMUTABLE_ACTION_REFERENCE.fullmatch(reference) for reference in references)) == (
+    assert (bool(references), all(_VERSIONED_ACTION_REFERENCE.fullmatch(reference) for reference in references)) == (
         True,
         True,
     )

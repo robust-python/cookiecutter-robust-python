@@ -82,7 +82,7 @@ Keep GitHub as the first complete publication orchestrator unless a decision exp
 - Do not add a personal access token or GitHub App for cross-repository demo mutation.
 - Use trusted publishing and protected environments for registry writes.
 - Give workflow jobs the minimum required permissions.
-- Pin third-party GitHub Actions to immutable commit revisions.
+- Reference third-party GitHub Actions by readable version tags and keep them current with Dependabot.
 - Keep TestPyPI as the required Python publication gate for generated projects.
 - Treat the artifact manifest as integrity evidence, not as signed provenance or an SBOM.
 - Do not push demo changes, tags, releases, branches, packages, or pull requests unless the user explicitly requests that external action.

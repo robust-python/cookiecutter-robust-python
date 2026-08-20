@@ -43,10 +43,11 @@ approved.
   distributions, and registry responses. That code has an ongoing test and
   maintenance cost. This repair isolates the parsers but does not add another
   parsing dependency; replacing them requires a separate cost-benefit decision.
-- Twine and Maturin are direct development dependencies. Immutable action SHAs
-  require Dependabot maintenance. The native matrix consumes CI minutes and
-  artifact storage, and macOS and preview ARM runners can materially increase
-  private-repository cost.
+- Twine and Maturin are direct development dependencies. Action version tags
+  require Dependabot maintenance and can move when their upstream maintainers
+  retarget a tag. The native matrix consumes CI minutes and artifact storage,
+  and macOS and preview ARM runners can materially increase private-repository
+  cost.
 - Protected environments require repository setup and may not provide required
   reviewers for private repositories on every GitHub plan. Maintainers must
   confirm the features available to their organization before relying on human
@@ -82,9 +83,9 @@ approved.
 - The setup guide omitted the repository setting that lets `GITHUB_TOKEN` create
   pull requests. Workflows on that automation-created pull request require
   maintainer approval, as already accepted in the design.
-- Some runner labels were obsolete or unstable, and action pinning was applied
-  only to release workflows. Generated GitHub workflows now use supported runner
-  labels and immutable action revisions consistently.
+- Some runner labels were obsolete or unstable, and action reference conventions
+  differed between workflows. Generated GitHub workflows now use supported runner
+  labels and readable version references consistently.
 - The crates.io probe treated any failed request as "not published." It now
   distinguishes `404` from transport, API, and schema failures, and distinguishes
   an identical checksum from an immutable conflict.

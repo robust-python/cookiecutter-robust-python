@@ -2,6 +2,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from typing import cast
 
 import pytest
 import yaml
@@ -208,6 +209,70 @@ def test_release_build_uses_supported_runner_labels(robust_demo: Path) -> None:
     matrix = _workflow(robust_demo, "release-build.yml")["jobs"]["build"]["strategy"]["matrix"]["include"]
 
     assert {entry["runner"] for entry in matrix} <= _SUPPORTED_GITHUB_RUNNERS
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+def test_build_rust_workflow_builds_only_core_for_target(robust_demo: Path) -> None:
+    workflow = _workflow(robust_demo, "build-rust.yml")
+    steps = cast("list[dict[str, object]]", workflow["jobs"]["build-rust"]["steps"])
+    build_step = next(
+        step
+        for step in steps
+        if isinstance(step.get("run"), str) and str(step["run"]).strip().startswith("cargo build")
+    )
+    run_command = build_step.get("run")
+    assert isinstance(run_command, str)
+    command = " ".join(run_command.split())
+
+    assert (
+        "--manifest-path rust/core/Cargo.toml" in command,
+        "--target ${{ matrix.platform.target }}" in command,
+        "cd rust" not in command,
+    ) == (True, True, True)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+@pytest.mark.parametrize("workflow_name", ["build-rust.yml", "test-rust.yml", "lint-rust.yml"])
+def test_rust_workflow_path_filters_cover_workspace_inputs(robust_demo: Path, workflow_name: str) -> None:
+    workflow = cast("dict[object, object]", _workflow(robust_demo, workflow_name))
+    triggers = cast("dict[str, dict[str, object]]", workflow.get("on", workflow.get(True)))
+    expected_paths = {
+        "rust/**/*.rs",
+        "rust/**/Cargo.toml",
+        "rust/Cargo.lock",
+        "noxfile.py",
+        f".github/workflows/{workflow_name}",
+    }
+    event_paths = {event: set(cast("list[str]", triggers[event]["paths"])) for event in ("pull_request", "push")}
+
+    assert event_paths == {
+        "pull_request": expected_paths,
+        "push": expected_paths,
+    }
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+def test_build_rust_workflow_names_reusable_core_crate(robust_demo: Path) -> None:
+    workflow = _workflow(robust_demo, "build-rust.yml")
+    job = cast("dict[str, object]", workflow["jobs"]["build-rust"])
+    steps = cast("list[dict[str, object]]", job["steps"])
+    build_step = next(step for step in steps if step.get("run") is not None and "cargo build" in str(step["run"]))
+    names = (workflow["name"], job["name"], build_step["name"])
+
+    assert all("Rust" in str(name) and "Core" in str(name) and "Crates" not in str(name) for name in names)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+def test_build_rust_workflow_does_not_setup_python(robust_demo: Path) -> None:
+    workflow = _workflow(robust_demo, "build-rust.yml")
+    steps = cast("list[dict[str, object]]", workflow["jobs"]["build-rust"]["steps"])
+    actions = {str(step["uses"]).split("@", maxsplit=1)[0] for step in steps if isinstance(step.get("uses"), str)}
+
+    assert actions.isdisjoint({"astral-sh/setup-uv", "actions/setup-python"})
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

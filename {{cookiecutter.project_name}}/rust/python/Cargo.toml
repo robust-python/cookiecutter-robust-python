@@ -19,12 +19,14 @@ publish = false
 [lib]
 name = "{{cookiecutter.package_name}}"
 crate-type = ["cdylib"]
-test = false
 
 [dependencies]
 {{cookiecutter.rust_package_name}} = { package = "{{cookiecutter.rust_project_name}}", path = "../core" }
 {% if cookiecutter.rust_python_abi == "abi3" -%}
-pyo3 = { version = "0.29", features = ["extension-module", "abi3-py{{cookiecutter.min_python_version.replace('.', '')}}"] }
+pyo3 = { version = "0.29", features = ["abi3-py{{cookiecutter.min_python_version.replace('.', '')}}"] }
 {% else -%}
-pyo3 = { version = "0.29", features = ["extension-module"] }
+pyo3 = { version = "0.29" }
 {% endif -%}
+
+[dev-dependencies]
+pyo3 = { version = "0.29", features = ["auto-initialize"] }

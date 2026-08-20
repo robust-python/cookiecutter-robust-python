@@ -4,7 +4,8 @@ on:
   pull_request:
     paths:
       - "rust/**/*.rs"
-      - "Cargo.toml"
+      - "rust/**/Cargo.toml"
+      - "rust/Cargo.lock"
       - "noxfile.py"
       - ".github/workflows/lint-rust.yml"
   push:
@@ -13,7 +14,8 @@ on:
       - master
     paths:
       - "rust/**/*.rs"
-      - "Cargo.toml"
+      - "rust/**/Cargo.toml"
+      - "rust/Cargo.lock"
       - "noxfile.py"
       - ".github/workflows/lint-rust.yml"
 

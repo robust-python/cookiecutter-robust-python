@@ -23,9 +23,22 @@ approved.
 - `abi3` reduces the wheel matrix by limiting the extension to Python's stable,
   limited C API. An extension that needs APIs outside that subset must use
   `cpython`, which builds a platform-by-Python-version matrix.
-- The binding crate sets `test = false`. This disables Cargo's Rust test harness
-  for that crate. The release instead relies on core-crate tests, Cargo checks,
-  and installation and smoke tests of the native wheels.
+- The binding crate keeps Cargo's Rust test harness enabled. Those tests link to
+  Python, so the Rust test session selects its uv-managed interpreter explicitly
+  and the runner must provide compatible Python development and runtime shared
+  libraries. Windows also requires the selected interpreter's base prefix on
+  `PATH`; otherwise an `abi3` test executable can load an unrelated `python3.dll`
+  or a CPython test executable can fail to find its versioned DLL. The session
+  does not set `PYTHONHOME` or Unix loader variables without evidence of a
+  platform-specific failure. Core tests remain independent of Python. The
+  binding remains a `cdylib`; an `rlib` is needed only for external Rust
+  integration tests or downstream Rust users.
+- Raw Cargo build automation intentionally covers only the reusable core crate.
+  Maturin owns private binding artifacts because it supplies the Python
+  extension build configuration. The tradeoff is that the binding has no
+  generic raw-Cargo cross-target build coverage beyond native Cargo tests;
+  cross-platform artifact coverage comes from the Maturin wheel matrix and its
+  smoke tests.
 - The registry round trip installs only a wheel compatible with its verification
   runner. Every other downloaded file is checked against its expected filename,
   metadata, size, and hash. Each native wheel is installed and smoke-tested on

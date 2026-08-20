@@ -22,6 +22,8 @@ REPO_ROOT: Path = Path(__file__).parent.resolve()
 TESTS_FOLDER: Path = REPO_ROOT / "tests"
 SCRIPTS_FOLDER: Path = REPO_ROOT / "scripts"
 RUST_MANIFEST: Path = REPO_ROOT / "rust" / "Cargo.toml"
+RUST_CORE_MANIFEST: Path = REPO_ROOT / "rust" / "core" / "Cargo.toml"
+RUST_PYTHON_MANIFEST: Path = REPO_ROOT / "rust" / "python" / "Cargo.toml"
 
 PROJECT_NAME: str = "{{cookiecutter.project_name}}"
 PACKAGE_NAME: str = "{{cookiecutter.package_name}}"
@@ -41,6 +43,37 @@ RELEASE: str = "release"
 QUALITY: str = "quality"
 
 
+{% if cookiecutter.add_rust_extension -%}
+def _session_python_value(session: Session, expression: str) -> str:
+    """Resolve a nonempty value from the Nox session's Python interpreter."""
+    result: object = session.run(
+        "python",
+        "-c",
+        f"import sys; print({expression})",
+        silent=True,
+    )
+    if not isinstance(result, str) or not result.strip():
+        raise RuntimeError(f"Python query {expression!r} did not return a nonempty value")
+    return result.strip()
+
+
+def _pyo3_test_environment(
+    python_executable: str,
+    python_base_prefix: str,
+    current_path: str | None,
+    *,
+    is_windows: bool,
+) -> dict[str, str]:
+    """Build the environment for binding-crate tests that link to Python."""
+    environment: dict[str, str] = {"PYO3_PYTHON": python_executable}
+    if is_windows:
+        environment["PATH"] = (
+            os.pathsep.join((python_base_prefix, current_path)) if current_path else python_base_prefix
+        )
+    return environment
+
+
+{% endif -%}
 @nox.session(python=False, name="setup-venv", tags=[ENV])
 def setup_venv(session: Session) -> None:
     """Set up the virtual environment for the current project."""
@@ -182,26 +215,32 @@ def tests_python(session: Session) -> None:
 
 
 {% if cookiecutter.add_rust_extension -%}
-@nox.session(python=False, name="tests-rust", tags=[TEST])
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="tests-rust", tags=[TEST])
 def tests_rust(session: Session) -> None:
-    """Test the project's rust crates."""
+    """Test the Rust core and Python binding crates."""
     session.run(
         "cargo",
         "test",
-        "--workspace",
         "--all-features",
-        "--no-run",
         "--manifest-path",
-        RUST_MANIFEST,
+        RUST_CORE_MANIFEST,
         external=True,
     )
+
+    python_executable: str = _session_python_value(session, "sys.executable")
+    python_base_prefix: str = _session_python_value(session, "sys.base_prefix")
     session.run(
         "cargo",
         "test",
-        "--workspace",
         "--all-features",
         "--manifest-path",
-        RUST_MANIFEST,
+        RUST_PYTHON_MANIFEST,
+        env=_pyo3_test_environment(
+            python_executable,
+            python_base_prefix,
+            session.env.get("PATH", os.environ.get("PATH", "")),
+            is_windows=os.name == "nt",
+        ),
         external=True,
     )
 
@@ -257,9 +296,9 @@ def build_python(session: Session) -> None:
 {% if cookiecutter.add_rust_extension -%}
 @nox.session(python=False, name="build-rust", tags=[BUILD])
 def build_rust(session: Session) -> None:
-    """Build standalone Rust crates for potential independent publishing."""
-    session.log("Building Rust crates...")
-    session.run("cargo", "build", "--release", "--manifest-path", "rust/Cargo.toml", external=True)
+    """Build the reusable Rust core for potential independent publishing."""
+    session.log("Building the reusable Rust core...")
+    session.run("cargo", "build", "--release", "--manifest-path", RUST_CORE_MANIFEST, external=True)
 
 
 {% endif -%}

@@ -37,19 +37,29 @@ Chosen option: **A Cargo workspace with separate core and Python binding crates*
 
 The core and binding crates inherit the workspace version. `pyproject.toml` remains release-version authority. The core crate is not publishable unless `publish_rust_package` is enabled. The selected `rust_python_abi` determines whether CI builds one compatible wheel per platform (`abi3`) or one wheel per configured Python version (`cpython`).
 
+The binding crate keeps Cargo's test harness enabled. It does not enable PyO3's `extension-module` feature permanently. Maturin 1.9.4 or newer sets `PYO3_BUILD_EXTENSION_MODULE` only while packaging the extension, so ordinary Cargo tests can link to Python. The test-only PyO3 dependency uses `auto-initialize`, and the Rust test session selects its own Python interpreter explicitly.
+
+Generic raw-Cargo build automation intentionally targets only the reusable core crate. Maturin owns private binding artifacts because it applies the Python extension build configuration and produces the platform-specific Python packages. The binding still runs native Cargo tests, and the release wheel matrix builds and smoke-tests its distributable artifacts.
+
 ### Consequences
 
 - Good, because Cargo users see the expected hyphenated package name.
 - Good, because Rust source uses the expected underscore identifier.
 - Good, because the Python extension keeps the existing Python import name.
 - Good, because pure Rust logic can be tested and published without the binding layer.
+- Good, because the binding crate keeps its Cargo test harness and can test PyO3 registration and calls directly.
+- Good, because raw Cargo cross-target builds exercise the independently reusable and optionally publishable Rust core without accidentally treating the private binding as a standalone Rust artifact.
 - Bad, because workspace metadata and lockfiles require synchronized validation.
 - Bad, because CPython ABI mode increases the release matrix substantially.
 - Bad, because `abi3` restricts extension code to Python's limited API even though it reduces the matrix to one wheel per platform.
-- Bad, because `test = false` disables the binding crate's Cargo test harness; confidence instead comes from core tests, Cargo checks, and native-wheel smoke tests.
+- Bad, because binding-crate Cargo tests link to Python and therefore require a compatible interpreter, development library, and runtime shared library for the Rust toolchain.
+- Bad, because the Rust test session must select its uv-managed interpreter explicitly rather than relying on whichever Python appears first on `PATH`. On Windows it must also prepend that interpreter's base prefix to `PATH` so the test executable loads the matching Python DLL.
+- Bad, because the private binding has no generic raw-Cargo cross-target build matrix beyond its native Cargo tests; cross-platform binding coverage instead comes from the Maturin wheel matrix.
 - Bad, because the CPython matrix increases CI time, storage, and macOS and Linux ARM runner cost.
 - Neutral, because registry round-trip verification installs only a host-compatible wheel while hashes and pre-upload platform smoke tests cover the other artifacts.
 - Neutral, because enabling crates.io publication later is supported, while disabling it after public releases cannot remove published versions.
+- Neutral, because the private binding remains a `cdylib`; projects need an additional `rlib` crate type only when external Rust integration tests or downstream Rust code must import it.
+- Neutral, because the test session does not set `PYTHONHOME` or Unix loader variables. Those variables can change interpreter or loader behavior globally and will be added only if a native runner demonstrates a separate resolution failure.
 
 ### Confirmation
 
@@ -60,6 +70,7 @@ Generation and release checks must confirm that:
 - `rust_package_name` is the underscore normalization of `rust_project_name`;
 - the binding module is `{{ cookiecutter.package_name }}`;
 - both crates use the workspace version; and
+- core Cargo tests run without Python while binding Cargo tests use the selected project interpreter; and
 - Cargo packaging and publish dry-run checks succeed when Rust publication is enabled.
 
 ## Pros and cons of the options

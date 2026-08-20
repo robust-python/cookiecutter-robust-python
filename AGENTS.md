@@ -12,7 +12,7 @@ Optimize changes for these goals:
 - pure-Python and Maturin projects receive equivalent behavior where practical;
 - contributors can render, test, and update the template without access to organization credentials.
 
-Use the current code, tests, documentation, and ADRs as evidence. Do not use `CLAUDE.md` or `CLAUDE_OLD.md` as repository instructions. They are retained historical material and are known to be out of date.
+Use the current code, tests, documentation, and ADRs as evidence.
 
 ## Know which repository surface you are changing
 

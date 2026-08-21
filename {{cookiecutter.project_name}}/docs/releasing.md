@@ -75,7 +75,7 @@ uv run --locked nox -s prepare-release -- <increment-or-version>
 
 The command creates `release/<version>`, synchronizes the Python and Cargo metadata, updates `CHANGELOG.md`, validates the result, and creates the release preparation commit. It stages only release-owned metadata and lockfiles. If preparation fails, it leaves the branch and generated evidence in place for inspection; it does not reset, clean, switch branches, or delete the release branch. Push the branch and open a pull request into `main`.
 
-The **Release Check** workflow performs the same validation. It also builds and smoke-tests every release artifact. It cannot tag or publish.
+The **Release Check** workflow performs the same validation. It builds and smoke-tests every wheel. It also unpacks each source distribution into a clean temporary tree, builds a wheel from that archive, installs it without dependencies, and runs the same smoke test. It cannot tag or publish.
 
 Rust projects declare Rust {{cookiecutter.rust_version}} as their minimum supported compiler. Normal Rust commands use `Cargo.lock`, and `uvx nox -s tests-rust-msrv` tests the workspace with that installed toolchain. Install it first with `rustup toolchain install {{cookiecutter.rust_version}} --profile minimal`. Raising the MSRV is an explicit compatibility change and may require a changelog entry.
 

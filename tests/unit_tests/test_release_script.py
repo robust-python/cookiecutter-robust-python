@@ -65,6 +65,96 @@ def release_sdist(tmp_path: Path) -> Path:
     return path
 
 
+def _write_sdist(path: Path, members: dict[str, bytes]) -> None:
+    with tarfile.open(path, "w:gz") as archive:
+        for name, contents in members.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(contents)
+            archive.addfile(member, io.BytesIO(contents))
+
+
+def test__extract_sdist_with_valid_archive(generated_release_module: ModuleType, tmp_path: Path) -> None:
+    sdist = tmp_path / "sample-1.0.0.tar.gz"
+    _write_sdist(
+        sdist,
+        {
+            "sample-1.0.0/pyproject.toml": b"[build-system]\n",
+            "sample-1.0.0/src/sample/__init__.py": b"",
+        },
+    )
+
+    source_root = generated_release_module._extract_sdist(sdist, tmp_path / "extracted")
+
+    assert (
+        source_root.name,
+        (source_root / "pyproject.toml").read_bytes(),
+        (source_root / "src/sample/__init__.py").is_file(),
+    ) == ("sample-1.0.0", b"[build-system]\n", True)
+
+
+@pytest.mark.parametrize(
+    "member_name",
+    ["../outside", "sample-1.0.0/../../outside", "/absolute"],
+)
+def test__extract_sdist_with_unsafe_path(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    member_name: str,
+) -> None:
+    sdist = tmp_path / "unsafe.tar.gz"
+    _write_sdist(sdist, {member_name: b"unsafe"})
+
+    with pytest.raises(generated_release_module.ArtifactError):
+        generated_release_module._extract_sdist(sdist, tmp_path / "extracted")
+
+
+def test__extract_sdist_with_multiple_roots(generated_release_module: ModuleType, tmp_path: Path) -> None:
+    sdist = tmp_path / "multiple-roots.tar.gz"
+    _write_sdist(sdist, {"first/file": b"first", "second/file": b"second"})
+
+    with pytest.raises(generated_release_module.ArtifactError):
+        generated_release_module._extract_sdist(sdist, tmp_path / "extracted")
+
+
+def test__validate_sdist_contents_with_maturin_project(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+) -> None:
+    source_root = tmp_path / "source"
+    required = {
+        "pyproject.toml": "[tool.maturin]\n",
+        "LICENSE": "license\n",
+        "src/robust_python_demo_python/__init__.py": "",
+        "src/robust_python_demo_python/py.typed": "",
+        "src/robust_python_demo_python/_native.pyi": "",
+        "rust/Cargo.toml": "[workspace]\n",
+        "rust/Cargo.lock": "version = 4\n",
+        "rust/core/Cargo.toml": "[package]\n",
+        "rust/core/src/lib.rs": "",
+        "rust/python/Cargo.toml": "[package]\n",
+        "rust/python/src/lib.rs": "",
+    }
+    for relative, contents in required.items():
+        path = source_root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents, encoding="utf-8")
+
+    generated_release_module._validate_sdist_contents(source_root)
+
+
+def test__validate_sdist_contents_with_missing_native_stub(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+) -> None:
+    source_root = tmp_path / "source"
+    pyproject = source_root / "pyproject.toml"
+    pyproject.parent.mkdir(parents=True)
+    pyproject.write_text("[tool.maturin]\n", encoding="utf-8")
+
+    with pytest.raises(generated_release_module.ArtifactError):
+        generated_release_module._validate_sdist_contents(source_root)
+
+
 @pytest.fixture
 def artifact_manifest(
     request: FixtureRequest,

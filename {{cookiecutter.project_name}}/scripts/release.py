@@ -761,6 +761,8 @@ def build_release(
     cell_manifest.unlink()
     for wheel in sorted(out_dir.glob("*.whl")):
         _smoke_test_wheel(wheel, repo)
+    for sdist in sorted(out_dir.glob("*.tar.gz")):
+        _smoke_test_sdist(sdist, repo)
     return identities
 
 
@@ -780,7 +782,7 @@ def _build_maturin_release(
             command.extend(("--interpreter", interpreter))
         _run_checked(command, repo)
     if kind in {BuildKind.SDIST, BuildKind.ALL}:
-        _run_checked(("uv", "run", "--locked", "maturin", "sdist", "--locked", "--out", str(out_dir)), repo)
+        _run_checked(("uv", "run", "--locked", "maturin", "sdist", "--out", str(out_dir)), repo)
 
 
 def _build_python_release(
@@ -834,6 +836,79 @@ def _smoke_test_wheel(wheel: Path, repo: Path) -> None:
             repo,
         )
         _smoke_test_import(installed_path, repo)
+
+
+def _extract_sdist(sdist: Path, destination: Path) -> Path:
+    """Extract one sdist after validating its archive boundary."""
+    destination = destination.resolve()
+    with tarfile.open(sdist, "r:gz") as archive:
+        members = archive.getmembers()
+        if not members:
+            raise ArtifactError(f"Source distribution {sdist.name} is empty.")
+        roots: set[str] = set()
+        for member in members:
+            member_path = Path(member.name)
+            if (
+                member_path.is_absolute()
+                or ".." in member_path.parts
+                or not member_path.parts
+                or not (member.isfile() or member.isdir())
+            ):
+                raise ArtifactError(f"Source distribution {sdist.name} contains unsafe member {member.name!r}.")
+            extracted_path = (destination / member_path).resolve()
+            if destination != extracted_path and destination not in extracted_path.parents:
+                raise ArtifactError(f"Source distribution {sdist.name} escapes its extraction directory.")
+            roots.add(member_path.parts[0])
+        if len(roots) != 1:
+            raise ArtifactError(f"Source distribution {sdist.name} must contain exactly one top-level directory.")
+        archive.extractall(destination, members=members)  # noqa: S202
+    source_root = destination / roots.pop()
+    if not source_root.is_dir():
+        raise ArtifactError(f"Source distribution {sdist.name} does not contain a source directory.")
+    return source_root
+
+
+def _smoke_test_sdist(sdist: Path, repo: Path) -> None:
+    """Build and smoke-test a wheel from an unpacked source distribution."""
+    with tempfile.TemporaryDirectory(prefix="release-sdist-") as temporary:
+        temporary_path = Path(temporary)
+        source_root = _extract_sdist(sdist, temporary_path / "source")
+        _validate_sdist_contents(source_root)
+        wheel_dir = temporary_path / "wheel"
+        _run_checked(
+            ("uv", "build", "--wheel", "--out-dir", str(wheel_dir), str(source_root)),
+            repo,
+        )
+        wheels = sorted(wheel_dir.glob("*.whl"))
+        if len(wheels) != 1:
+            raise ArtifactError(f"Building {sdist.name} produced {len(wheels)} wheels; expected exactly one.")
+        _smoke_test_wheel(wheels[0], repo)
+
+
+def _validate_sdist_contents(source_root: Path) -> None:
+    """Require the project inputs that consumers need from an sdist."""
+    pyproject = source_root / PYPROJECT_PATH
+    required_paths = {
+        pyproject,
+        source_root / "LICENSE",
+        source_root / "src" / PACKAGE_NAME / "__init__.py",
+        source_root / "src" / PACKAGE_NAME / "py.typed",
+    }
+    if pyproject.is_file() and "[tool.maturin]" in pyproject.read_text(encoding="utf-8"):
+        required_paths.update(
+            {
+                source_root / RUST_LOCK_PATH,
+                source_root / RUST_MANIFEST_PATH,
+                source_root / "rust/core/Cargo.toml",
+                source_root / "rust/core/src/lib.rs",
+                source_root / "rust/python/Cargo.toml",
+                source_root / "rust/python/src/lib.rs",
+                source_root / "src" / PACKAGE_NAME / "_native.pyi",
+            }
+        )
+    missing = sorted(str(path.relative_to(source_root)) for path in required_paths if not path.is_file())
+    if missing:
+        raise ArtifactError(f"Source distribution is missing required files: {', '.join(missing)}.")
 
 
 def _parse_manifest_identity(item: object) -> ArtifactIdentity:

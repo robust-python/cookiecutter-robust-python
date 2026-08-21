@@ -77,6 +77,8 @@ The command creates `release/<version>`, synchronizes the Python and Cargo metad
 
 The **Release Check** workflow performs the same validation. It also builds and smoke-tests every release artifact. It cannot tag or publish.
 
+Rust projects declare Rust {{cookiecutter.rust_version}} as their minimum supported compiler. Normal Rust commands use `Cargo.lock`, and `uvx nox -s tests-rust-msrv` tests the workspace with that installed toolchain. Install it first with `rustup toolchain install {{cookiecutter.rust_version}} --profile minimal`. Raising the MSRV is an explicit compatibility change and may require a changelog entry.
+
 ## Finalize a release
 
 Merge the release pull request after its required checks pass. The **Finalize Release** workflow then performs these operations in order:

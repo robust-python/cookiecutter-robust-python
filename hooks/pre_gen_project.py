@@ -22,8 +22,11 @@ PACKAGE_NAME = {{ cookiecutter.package_name | tojson }}
 ADD_RUST_EXTENSION = {% if cookiecutter.add_rust_extension %}True{% else %}False{% endif %}
 RUST_PROJECT_NAME = {{ cookiecutter.rust_project_name | tojson }}
 RUST_PACKAGE_NAME = {{ cookiecutter.rust_package_name | tojson }}
+RUST_VERSION = {{ cookiecutter.rust_version | tojson }}
 _RUST_PROJECT_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 _RUST_IDENTIFIER_PATTERN = re.compile(r"^[a-z_][a-z0-9_]*$")
+_RUST_VERSION_PATTERN = re.compile(r"^[1-9][0-9]*\.[0-9]+$")
+_MINIMUM_RUST_VERSION = (1, 83)
 _RUST_KEYWORDS = {
     "as",
     "async",
@@ -88,6 +91,17 @@ def validate_rust_names(project_name: str, package_name: str) -> None:
         raise ValueError(f"rust_package_name must be {expected!r}, the identifier form of rust_project_name.")
 
 
+def validate_rust_version(value: str) -> None:
+    """Require an MSRV supported by the generated PyO3 dependency."""
+    if _RUST_VERSION_PATTERN.fullmatch(value) is None:
+        raise ValueError(f"rust_version must use Cargo's major.minor form, got {value!r}.")
+    parsed = tuple(int(part) for part in value.split("."))
+    if parsed < _MINIMUM_RUST_VERSION:
+        minimum = ".".join(str(part) for part in _MINIMUM_RUST_VERSION)
+        raise ValueError(f"rust_version must be at least {minimum} for PyO3 0.29, got {value!r}.")
+
+
 validate_python_package_name(PACKAGE_NAME)
 if ADD_RUST_EXTENSION:
     validate_rust_names(RUST_PROJECT_NAME, RUST_PACKAGE_NAME)
+    validate_rust_version(RUST_VERSION)

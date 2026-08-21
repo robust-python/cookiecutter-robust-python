@@ -166,6 +166,21 @@ def test_rust_workspace_version(robust_demo: Path) -> None:
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+@pytest.mark.parametrize("robust_demo__rust_version", ["1.85"], indirect=True)
+def test_rust_workspace_msrv(robust_demo: Path) -> None:
+    workspace = toml.load(robust_demo / "rust/Cargo.toml")
+    core = toml.load(robust_demo / "rust/core/Cargo.toml")
+    binding = toml.load(robust_demo / "rust/python/Cargo.toml")
+
+    assert (
+        workspace["workspace"]["package"]["rust-version"],
+        core["package"]["rust-version"]["workspace"],
+        binding["package"]["rust-version"]["workspace"],
+    ) == ("1.85", True, True)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 def test_rust_core_name_mapping(robust_demo: Path) -> None:
     manifest = toml.load(robust_demo / "rust/core/Cargo.toml")
 
@@ -275,6 +290,7 @@ def test_tests_rust_runs_core_without_python_environment(
         (
             "cargo",
             "test",
+            "--locked",
             "--all-features",
             "--manifest-path",
             robust_demo / "rust/core/Cargo.toml",
@@ -316,6 +332,7 @@ def test_tests_rust_runs_binding_with_python_environment(
         (
             "cargo",
             "test",
+            "--locked",
             "--all-features",
             "--manifest-path",
             robust_demo / "rust/python/Cargo.toml",
@@ -346,8 +363,29 @@ def test_build_rust_builds_only_core_manifest(robust_demo: Path) -> None:
             manifest_expression = ast.unparse(call.args[manifest_flag_index + 1])
 
     assert (command_prefix, manifest_expression) == (
-        ("cargo", "build", "--release"),
+        ("cargo", "build", "--locked"),
         "RUST_CORE_MANIFEST",
+    )
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+def test_lint_rust_covers_locked_workspace_targets(robust_demo: Path) -> None:
+    function = _nox_function(robust_demo / "noxfile.py", "lint_rust")
+    cargo_call = next(call for call in _session_run_calls(function) if _literal_string(call.args[0]) == "cargo")
+    literal_arguments = {_literal_string(argument) for argument in cargo_call.args}
+
+    assert {"clippy", "--locked", "--workspace", "--all-targets", "--all-features"} <= literal_arguments
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+def test_tests_rust_msrv_uses_declared_toolchain(robust_demo: Path) -> None:
+    function = _nox_function(robust_demo / "noxfile.py", "tests_rust_msrv")
+    calls = _session_run_calls(function)
+
+    assert ast.unparse(calls[-1]) == (
+        "session.run('rustup', 'run', RUST_VERSION, 'cargo', 'test', '--locked', '--all-features', '--manifest-path', RUST_MANIFEST, env=_pyo3_test_environment(python_executable, python_base_prefix, session.env.get('PATH', os.environ.get('PATH', '')), is_windows=os.name == 'nt'), external=True)"
     )
 
 

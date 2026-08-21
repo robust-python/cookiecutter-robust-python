@@ -5,5 +5,6 @@ resolver = "2"
 [workspace.package]
 version = "{{cookiecutter.version}}"
 edition = "2021"
+rust-version = "{{cookiecutter.rust_version}}"
 license = "{{cookiecutter.license}}"
 repository = "https://{{cookiecutter.repository_host}}/{{cookiecutter.repository_path}}"

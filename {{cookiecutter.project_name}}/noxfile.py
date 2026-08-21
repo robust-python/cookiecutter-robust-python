@@ -24,6 +24,7 @@ SCRIPTS_FOLDER: Path = REPO_ROOT / "scripts"
 RUST_MANIFEST: Path = REPO_ROOT / "rust" / "Cargo.toml"
 RUST_CORE_MANIFEST: Path = REPO_ROOT / "rust" / "core" / "Cargo.toml"
 RUST_PYTHON_MANIFEST: Path = REPO_ROOT / "rust" / "python" / "Cargo.toml"
+RUST_VERSION: str = "{{cookiecutter.rust_version}}"
 
 PROJECT_NAME: str = "{{cookiecutter.project_name}}"
 PACKAGE_NAME: str = "{{cookiecutter.package_name}}"
@@ -149,7 +150,9 @@ def lint_rust(session: Session) -> None:
     session.run(
         "cargo",
         "clippy",
+        "--locked",
         "--workspace",
+        "--all-targets",
         "--all-features",
         "--manifest-path",
         RUST_MANIFEST,
@@ -221,6 +224,7 @@ def tests_rust(session: Session) -> None:
     session.run(
         "cargo",
         "test",
+        "--locked",
         "--all-features",
         "--manifest-path",
         RUST_CORE_MANIFEST,
@@ -232,9 +236,35 @@ def tests_rust(session: Session) -> None:
     session.run(
         "cargo",
         "test",
+        "--locked",
         "--all-features",
         "--manifest-path",
         RUST_PYTHON_MANIFEST,
+        env=_pyo3_test_environment(
+            python_executable,
+            python_base_prefix,
+            session.env.get("PATH", os.environ.get("PATH", "")),
+            is_windows=os.name == "nt",
+        ),
+        external=True,
+    )
+
+
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="tests-rust-msrv", tags=[TEST])
+def tests_rust_msrv(session: Session) -> None:
+    """Test the Rust workspace with its minimum supported Rust version."""
+    python_executable: str = _session_python_value(session, "sys.executable")
+    python_base_prefix: str = _session_python_value(session, "sys.base_prefix")
+    session.run(
+        "rustup",
+        "run",
+        RUST_VERSION,
+        "cargo",
+        "test",
+        "--locked",
+        "--all-features",
+        "--manifest-path",
+        RUST_MANIFEST,
         env=_pyo3_test_environment(
             python_executable,
             python_base_prefix,
@@ -283,7 +313,7 @@ def build_python(session: Session) -> None:
     """Build sdist and wheel packages (uv build)."""
     session.log(f"Building sdist and wheel packages with py{session.python}.")
     {% if cookiecutter.add_rust_extension -%}
-    session.run("uvx", "maturin", "develop", "--uv")
+    session.run("uvx", "maturin", "develop", "--uv", "--locked")
     {% else -%}
     session.run("uv", "build", "--sdist", "--wheel", "--out-dir", "dist/", external=True)
     {% endif -%}
@@ -298,7 +328,7 @@ def build_python(session: Session) -> None:
 def build_rust(session: Session) -> None:
     """Build the reusable Rust core for potential independent publishing."""
     session.log("Building the reusable Rust core...")
-    session.run("cargo", "build", "--release", "--manifest-path", RUST_CORE_MANIFEST, external=True)
+    session.run("cargo", "build", "--locked", "--release", "--manifest-path", RUST_CORE_MANIFEST, external=True)
 
 
 {% endif -%}

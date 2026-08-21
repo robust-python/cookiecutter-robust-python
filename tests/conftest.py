@@ -130,6 +130,7 @@ def robust_demo__extra_context(
     robust_demo__publish_rust_package: bool,
     robust_demo__rust_project_name: str | None,
     robust_demo__rust_package_name: str | None,
+    robust_demo__rust_version: str,
 ) -> dict[str, Any]:
     context: dict[str, Any] = {
         "project_name": robust_demo__name,
@@ -137,6 +138,7 @@ def robust_demo__extra_context(
         "repository_provider": robust_demo__repository_provider,
         "rust_python_abi": robust_demo__rust_python_abi,
         "publish_rust_package": robust_demo__publish_rust_package,
+        "rust_version": robust_demo__rust_version,
     }
     if robust_demo__rust_project_name is not None:
         context["rust_project_name"] = robust_demo__rust_project_name
@@ -173,6 +175,11 @@ def robust_demo__rust_project_name(request: FixtureRequest) -> str | None:
 @pytest.fixture(scope="session")
 def robust_demo__rust_package_name(request: FixtureRequest) -> str | None:
     return getattr(request, "param", None)
+
+
+@pytest.fixture(scope="session")
+def robust_demo__rust_version(request: FixtureRequest) -> str:
+    return getattr(request, "param", "1.83")
 
 
 @pytest.fixture(scope="session")

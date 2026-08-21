@@ -22,6 +22,29 @@ on:
   workflow_dispatch:
 
 jobs:
+  test-rust-msrv:
+    name: Test Rust MSRV {{cookiecutter.rust_version}}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Rust {{cookiecutter.rust_version}}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "{{cookiecutter.rust_version}}"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: ".github/workflows/.python-version"
+
+      - name: Run Rust MSRV tests
+        run: uvx nox -s tests-rust-msrv
+
   test-rust:
     name: Run Rust Tests on {{ "${{ matrix.os }}" }}
     runs-on: {{ "${{ matrix.os }}" }}

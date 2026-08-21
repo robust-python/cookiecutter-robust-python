@@ -773,14 +773,14 @@ def _build_maturin_release(
 ) -> None:
     """Build Maturin artifacts for one explicit build kind."""
     if kind in {BuildKind.WHEEL, BuildKind.ALL}:
-        command = ["uv", "run", "--locked", "maturin", "build", "--release", "--out", str(out_dir)]
+        command = ["uv", "run", "--locked", "maturin", "build", "--locked", "--release", "--out", str(out_dir)]
         if target is not None:
             command.extend(("--target", target))
         if interpreter is not None:
             command.extend(("--interpreter", interpreter))
         _run_checked(command, repo)
     if kind in {BuildKind.SDIST, BuildKind.ALL}:
-        _run_checked(("uv", "run", "--locked", "maturin", "sdist", "--out", str(out_dir)), repo)
+        _run_checked(("uv", "run", "--locked", "maturin", "sdist", "--locked", "--out", str(out_dir)), repo)
 
 
 def _build_python_release(

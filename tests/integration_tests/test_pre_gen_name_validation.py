@@ -119,6 +119,18 @@ def test_validate_rust_names_with_mismatched_forms(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.parametrize("rust_version", ["1.83.0", "stable", "1.82"])
+def test_validate_rust_version_with_invalid(tmp_path: Path, rust_version: str) -> None:
+    with pytest.raises(FailedHookException):
+        _render(
+            tmp_path,
+            {
+                "add_rust_extension": True,
+                "rust_version": rust_version,
+            },
+        )
+
+
 def test_validate_python_package_name_does_not_execute_injected_source(tmp_path: Path) -> None:
     sentinel = tmp_path / "hook-injection-sentinel"
     sentinel_literal = sentinel.as_posix()

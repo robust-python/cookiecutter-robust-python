@@ -227,9 +227,23 @@ def test_build_rust_workflow_builds_only_core_for_target(robust_demo: Path) -> N
 
     assert (
         "--manifest-path rust/core/Cargo.toml" in command,
+        "--locked" in command,
         "--target ${{ matrix.platform.target }}" in command,
         "cd rust" not in command,
-    ) == (True, True, True)
+    ) == (True, True, True, True)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+def test_rust_test_workflow_runs_declared_msrv(robust_demo: Path) -> None:
+    workflow = _workflow(robust_demo, "test-rust.yml")
+    job = workflow["jobs"]["test-rust-msrv"]
+
+    assert (job["name"], job["runs-on"], job["steps"][-1]["run"]) == (
+        "Test Rust MSRV 1.83",
+        "ubuntu-latest",
+        "uvx nox -s tests-rust-msrv",
+    )
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

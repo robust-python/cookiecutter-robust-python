@@ -37,6 +37,8 @@ Chosen option: **A Cargo workspace with separate core and Python binding crates*
 
 The core and binding crates inherit the workspace version. `pyproject.toml` remains release-version authority. The core crate is not publishable unless `publish_rust_package` is enabled. The selected `rust_python_abi` determines whether CI builds one compatible wheel per platform (`abi3`) or one wheel per configured Python version (`cpython`).
 
+The workspace declares `rust-version = "{{cookiecutter.rust_version}}"` as its minimum supported Rust version (MSRV). Normal Cargo and Maturin automation uses the committed lockfile, and a separate local and CI session tests the complete workspace with that compiler version.
+
 The binding crate keeps Cargo's test harness enabled. It does not enable PyO3's `extension-module` feature permanently. Maturin 1.9.4 or newer sets `PYO3_BUILD_EXTENSION_MODULE` only while packaging the extension, so ordinary Cargo tests can link to Python. The test-only PyO3 dependency uses `auto-initialize`, and the Rust test session selects its own Python interpreter explicitly.
 
 Generic raw-Cargo build automation intentionally targets only the reusable core crate. Maturin owns private binding artifacts because it applies the Python extension build configuration and produces the platform-specific Python packages. The binding still runs native Cargo tests, and the release wheel matrix builds and smoke-tests its distributable artifacts.
@@ -47,9 +49,11 @@ Generic raw-Cargo build automation intentionally targets only the reusable core 
 - Good, because Rust source uses the expected underscore identifier.
 - Good, because the Python extension keeps the existing Python import name.
 - Good, because pure Rust logic can be tested and published without the binding layer.
+- Good, because source builders and Rust consumers receive an explicit compiler compatibility contract.
 - Good, because the binding crate keeps its Cargo test harness and can test PyO3 registration and calls directly.
 - Good, because raw Cargo cross-target builds exercise the independently reusable and optionally publishable Rust core without accidentally treating the private binding as a standalone Rust artifact.
 - Bad, because workspace metadata and lockfiles require synchronized validation.
+- Bad, because the MSRV job adds CI time and can constrain dependency upgrades until maintainers deliberately raise the contract.
 - Bad, because CPython ABI mode increases the release matrix substantially.
 - Bad, because `abi3` restricts extension code to Python's limited API even though it reduces the matrix to one wheel per platform.
 - Bad, because binding-crate Cargo tests link to Python and therefore require a compatible interpreter, development library, and runtime shared library for the Rust toolchain.
@@ -70,6 +74,7 @@ Generation and release checks must confirm that:
 - `rust_package_name` is the underscore normalization of `rust_project_name`;
 - the binding module is `{{ cookiecutter.package_name }}`;
 - both crates use the workspace version; and
+- both crates inherit the declared workspace MSRV;
 - core Cargo tests run without Python while binding Cargo tests use the selected project interpreter; and
 - Cargo packaging and publish dry-run checks succeed when Rust publication is enabled.
 

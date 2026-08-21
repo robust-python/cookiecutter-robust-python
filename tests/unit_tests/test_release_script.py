@@ -726,6 +726,124 @@ def test_inspect_crate_version_with_remote_checksum(
     assert state.value == expected
 
 
+def test_published_crate_has_stable_baseline_with_missing_crate(
+    generated_release_module: ModuleType,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    def raise_not_found(*_args: object, **_kwargs: object) -> None:
+        raise urllib.error.HTTPError("https://crates.io", 404, "Not Found", Message(), None)
+
+    monkeypatch.setattr(generated_release_module.urllib.request, "urlopen", raise_not_found)
+
+    assert not generated_release_module._published_crate_has_stable_baseline("new-crate")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        urllib.error.HTTPError("https://crates.io", 503, "Unavailable", Message(), None),
+        urllib.error.URLError("timeout"),
+    ],
+)
+def test_published_crate_has_stable_baseline_with_transport_failure(
+    generated_release_module: ModuleType,
+    monkeypatch: MonkeyPatch,
+    error: Exception,
+) -> None:
+    def raise_error(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(generated_release_module.urllib.request, "urlopen", raise_error)
+
+    with pytest.raises(generated_release_module.RegistryTransportError):
+        generated_release_module._published_crate_has_stable_baseline("crate")
+
+
+@pytest.mark.parametrize(
+    ("maximum_stable_version", "expected"),
+    [(None, False), ("1.2.3", True)],
+)
+def test_published_crate_has_stable_baseline(
+    generated_release_module: ModuleType,
+    monkeypatch: MonkeyPatch,
+    maximum_stable_version: str | None,
+    expected: bool,
+) -> None:
+    response = io.BytesIO(json.dumps({"crate": {"max_stable_version": maximum_stable_version}}).encode())
+    monkeypatch.setattr(
+        generated_release_module.urllib.request,
+        "urlopen",
+        lambda *_args, **_kwargs: contextlib.closing(response),
+    )
+
+    assert generated_release_module._published_crate_has_stable_baseline("crate") is expected
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {"crate": {}}, {"crate": {"max_stable_version": ""}}, {"crate": {"max_stable_version": 123}}],
+)
+def test_published_crate_has_stable_baseline_with_invalid_schema(
+    generated_release_module: ModuleType,
+    monkeypatch: MonkeyPatch,
+    payload: dict[str, object],
+) -> None:
+    response = io.BytesIO(json.dumps(payload).encode())
+    monkeypatch.setattr(
+        generated_release_module.urllib.request,
+        "urlopen",
+        lambda *_args, **_kwargs: contextlib.closing(response),
+    )
+
+    with pytest.raises(generated_release_module.RegistryResponseError):
+        generated_release_module._published_crate_has_stable_baseline("crate")
+
+
+def test_check_rust_semver_skips_without_stable_baseline(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(generated_release_module, "PUBLISH_RUST_PACKAGE", True)
+    monkeypatch.setattr(generated_release_module, "_published_crate_has_stable_baseline", lambda _name: False)
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_checked",
+        lambda *_args, **_kwargs: pytest.fail("first release must not run cargo-semver-checks"),
+    )
+
+    assert not generated_release_module.check_rust_semver(tmp_path)
+
+
+def test_check_rust_semver_checks_published_core(
+    generated_release_module: ModuleType,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    calls: list[tuple[tuple[str, ...], Path]] = []
+    monkeypatch.setattr(generated_release_module, "PUBLISH_RUST_PACKAGE", True)
+    monkeypatch.setattr(generated_release_module, "_published_crate_has_stable_baseline", lambda _name: True)
+    monkeypatch.setattr(
+        generated_release_module,
+        "_run_checked",
+        lambda command, repo: calls.append((tuple(command), repo)) or "",
+    )
+
+    assert generated_release_module.check_rust_semver(tmp_path)
+    assert calls == [
+        (
+            (
+                "cargo",
+                "semver-checks",
+                "check-release",
+                "--manifest-path",
+                str(generated_release_module.RUST_CORE_MANIFEST_PATH),
+            ),
+            tmp_path,
+        )
+    ]
+
+
 def test_main_crate_state_with_conflict_writes_output_and_fails(
     generated_release_module: ModuleType,
     tmp_path: Path,

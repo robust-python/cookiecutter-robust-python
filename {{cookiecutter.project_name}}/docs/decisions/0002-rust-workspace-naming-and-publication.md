@@ -37,6 +37,14 @@ Chosen option: **A Cargo workspace with separate core and Python binding crates*
 
 The core and binding crates inherit the workspace version. `pyproject.toml` remains release-version authority. The core crate is not publishable unless `publish_rust_package` is enabled. The selected `rust_python_abi` determines whether CI builds one compatible wheel per platform (`abi3`) or one wheel per configured Python version (`cpython`).
 
+When core publication is enabled, release validation uses `cargo-semver-checks`
+against the latest stable, non-yanked crates.io release. The first publication
+and a prerelease-only history have no stable baseline and skip this comparison.
+Registry transport and schema failures remain errors. The checker is installed
+from its current locked crate release because its rustdoc JSON support must move
+with stable Rust; this adds network, installation, and CI-time costs and means
+the checker version is not fixed by this project's `Cargo.lock`.
+
 The workspace declares `rust-version = "{{cookiecutter.rust_version}}"` as its minimum supported Rust version (MSRV). Normal Cargo and Maturin automation uses the committed lockfile, and a separate local and CI session tests the complete workspace with that compiler version.
 
 The binding crate keeps Cargo's test harness enabled. It does not enable PyO3's `extension-module` feature permanently. Maturin 1.9.4 or newer sets `PYO3_BUILD_EXTENSION_MODULE` only while packaging the extension, so ordinary Cargo tests can link to Python. The test-only PyO3 dependency uses `auto-initialize`, and the Rust test session selects its own Python interpreter explicitly.

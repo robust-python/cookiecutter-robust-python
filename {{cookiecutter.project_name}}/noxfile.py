@@ -332,6 +332,20 @@ def build_rust(session: Session) -> None:
 
 
 {% endif -%}
+{% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package -%}
+def _check_rust_semver(session: Session) -> None:
+    """Install the current checker and compare the published Rust API."""
+    session.run("cargo", "install", "cargo-semver-checks", "--locked", external=True)
+    session.run("python", SCRIPTS_FOLDER / "release.py", "check-rust-semver", external=True)
+
+
+@nox.session(python=False, name="check-rust-semver", tags=[QUALITY, RELEASE])
+def check_rust_semver(session: Session) -> None:
+    """Check the public Rust API against its latest stable crates.io release."""
+    _check_rust_semver(session)
+
+
+{% endif -%}
 @nox.session(python=False, name="build-container", tags=[BUILD])
 def build_container(session: Session) -> None:
     """Build the Docker container image.
@@ -381,6 +395,9 @@ def prepare_release(session: Session) -> None:
 def validate_release(session: Session) -> None:
     """Validate synchronized release metadata without publishing or tagging."""
     session.run("python", SCRIPTS_FOLDER / "release.py", "validate", external=True)
+{% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+    _check_rust_semver(session)
+{% endif %}
 
 
 @nox.session(python=False, name="build-release", tags=[RELEASE, BUILD])

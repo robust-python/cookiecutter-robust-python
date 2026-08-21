@@ -79,6 +79,25 @@ The **Release Check** workflow performs the same validation. It builds and smoke
 
 Rust projects declare Rust {{cookiecutter.rust_version}} as their minimum supported compiler. Normal Rust commands use `Cargo.lock`, and `uvx nox -s tests-rust-msrv` tests the workspace with that installed toolchain. Install it first with `rustup toolchain install {{cookiecutter.rust_version}} --profile minimal`. Raising the MSRV is an explicit compatibility change and may require a changelog entry.
 
+{% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+`validate-release` also runs `check-rust-semver` for the public core crate. The
+session installs the current locked release of `cargo-semver-checks` because the
+tool must track stable Rust's unstable rustdoc JSON format, then compares the
+core API with the latest stable, non-yanked release on crates.io. The first
+publication and prerelease-only histories have no stable baseline and skip this
+comparison. A crates.io transport or response error fails validation instead of
+being mistaken for a first release.
+
+Run the same check directly with:
+
+```console
+uvx nox -s check-rust-semver
+```
+
+The checker covers Rust's public API compatibility rules; it does not prove
+behavioral compatibility or replace tests and review.
+{% endif %}
+
 ## Finalize a release
 
 Merge the release pull request after its required checks pass. The **Finalize Release** workflow then performs these operations in order:

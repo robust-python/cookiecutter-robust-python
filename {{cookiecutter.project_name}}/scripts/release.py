@@ -31,6 +31,7 @@ PYPROJECT_PATH = Path("pyproject.toml")
 CHANGELOG_PATH = Path("CHANGELOG.md")
 UV_LOCK_PATH = Path("uv.lock")
 RUST_MANIFEST_PATH = Path("rust/Cargo.toml")
+RUST_CORE_MANIFEST_PATH = Path("rust/core/Cargo.toml")
 RUST_LOCK_PATH = Path("rust/Cargo.lock")
 ARTIFACT_MANIFEST_NAME = "release-artifacts.json"
 _RELEASE_OWNED_PATHS = (
@@ -1171,6 +1172,61 @@ def inspect_crate_version(crate_name: str, version: ReleaseVersion, archive: Pat
     return CrateVersionState.CONFLICT
 
 
+def _published_crate_has_stable_baseline(crate_name: str) -> bool:
+    """Return whether crates.io has a stable, non-yanked release to compare."""
+    url = f"https://crates.io/api/v1/crates/{urllib.parse.quote(crate_name, safe='')}"
+    request = urllib.request.Request(  # noqa: S310
+        url,
+        headers={"User-Agent": f"{PROJECT_NAME}-release-tool"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+            payload = json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        raise RegistryTransportError(
+            f"crates.io returned HTTP {error.code} while locating a SemVer baseline for {crate_name}."
+        ) from error
+    except (urllib.error.URLError, TimeoutError) as error:
+        raise RegistryTransportError(
+            f"Could not query crates.io for a SemVer baseline for {crate_name}."
+        ) from error
+    except json.JSONDecodeError as error:
+        raise RegistryResponseError("crates.io returned malformed JSON while locating a SemVer baseline.") from error
+    if not isinstance(payload, dict):
+        raise RegistryResponseError("crates.io baseline response must be a JSON object.")
+    crate = payload.get("crate")
+    if not isinstance(crate, dict) or "max_stable_version" not in crate:
+        raise RegistryResponseError("crates.io baseline response has no stable-version field.")
+    maximum_stable_version = crate["max_stable_version"]
+    if maximum_stable_version is None:
+        return False
+    if not isinstance(maximum_stable_version, str) or not maximum_stable_version.strip():
+        raise RegistryResponseError("crates.io baseline response has an invalid stable version.")
+    return True
+
+
+def check_rust_semver(repo: Path = REPO_ROOT) -> bool:
+    """Check the public core API against its latest stable crates.io release."""
+    if not PUBLISH_RUST_PACKAGE:
+        return False
+    if not _published_crate_has_stable_baseline(RUST_PROJECT_NAME):
+        print(f"Skipping Rust SemVer comparison: {RUST_PROJECT_NAME} has no stable crates.io baseline.")
+        return False
+    _run_checked(
+        (
+            "cargo",
+            "semver-checks",
+            "check-release",
+            "--manifest-path",
+            str(RUST_CORE_MANIFEST_PATH),
+        ),
+        repo,
+    )
+    return True
+
+
 def write_crate_state(state: CrateVersionState, output_path: Path) -> None:
     """Write one crates.io comparison state to an explicit output file."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1460,6 +1516,7 @@ def _parser() -> argparse.ArgumentParser:
     crate.add_argument("version")
     crate.add_argument("archive", type=Path)
     crate.add_argument("output", type=Path)
+    commands.add_parser("check-rust-semver")
     github_release = commands.add_parser("github-release")
     github_release.add_argument("tag")
     github_release.add_argument("commit")
@@ -1495,6 +1552,8 @@ def _run_external_release_command(args: argparse.Namespace) -> None:
             raise RegistryConflictError(
                 f"crates.io already contains a conflicting immutable {args.crate_name} {args.version} archive."
             )
+    elif args.command == "check-rust-semver":
+        check_rust_semver()
     elif args.command == "github-release":
         ensure_immutable_github_release(
             args.tag,

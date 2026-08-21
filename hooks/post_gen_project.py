@@ -10,6 +10,7 @@ from typing import Callable
 
 REMOVE_PATHS: list[str] = [
     "{% if not cookiecutter.add_rust_extension %}rust{% endif %}",
+    "{% if not cookiecutter.add_rust_extension %}src/{{cookiecutter.package_name}}/_native.pyi{% endif %}",
     "{% if not cookiecutter.add_rust_extension %}.github/workflows/lint-rust.yml{% endif %}",
     "{% if not cookiecutter.add_rust_extension %}.github/workflows/build-rust.yml{% endif %}",
     "{% if not cookiecutter.add_rust_extension %}.github/workflows/test-rust.yml{% endif %}",

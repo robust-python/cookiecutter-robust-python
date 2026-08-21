@@ -49,6 +49,7 @@ def test_files_removed_for_bitbucket(robust_demo: Path, removed_relative_path: s
     argnames="removed_relative_path",
     argvalues=[
         "rust",
+        "src/robust_python_demo_python/_native.pyi",
         ".github/workflows/lint-rust.yml",
         ".github/workflows/build-rust.yml",
         ".github/workflows/test-rust.yml"

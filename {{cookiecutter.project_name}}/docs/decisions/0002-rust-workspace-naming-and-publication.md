@@ -33,7 +33,7 @@ This project does not currently include a Rust extension. The template still rec
 
 Chosen option: **A Cargo workspace with separate core and Python binding crates**.
 
-`rust_project_name` is the external, hyphenated Cargo and crates.io package name. `rust_package_name` is its underscore-form Rust crate identifier. The two values must normalize to the same name. The private binding Cargo package uses the normalized Python project name with a `-python` suffix. Its library and PyO3 extension module use `{{ cookiecutter.package_name }}`.
+`rust_project_name` is the external, hyphenated Cargo and crates.io package name. `rust_package_name` is its underscore-form Rust crate identifier. The two values must normalize to the same name. The private binding Cargo package uses the normalized Python project name with a `-python` suffix. Its library and PyO3 extension module use the private name `_native`; the Python package re-exports the supported API from that implementation module.
 
 The core and binding crates inherit the workspace version. `pyproject.toml` remains release-version authority. The core crate is not publishable unless `publish_rust_package` is enabled. The selected `rust_python_abi` determines whether CI builds one compatible wheel per platform (`abi3`) or one wheel per configured Python version (`cpython`).
 
@@ -48,11 +48,14 @@ Generic raw-Cargo build automation intentionally targets only the reusable core 
 - Good, because Cargo users see the expected hyphenated package name.
 - Good, because Rust source uses the expected underscore identifier.
 - Good, because the Python extension keeps the existing Python import name.
+- Good, because `_native` clearly separates the supported Python facade from the implementation module and avoids IDE ambiguity between the package and extension.
+- Good, because `_native.pyi` and `py.typed` expose the native boundary to static type checkers.
 - Good, because pure Rust logic can be tested and published without the binding layer.
 - Good, because source builders and Rust consumers receive an explicit compiler compatibility contract.
 - Good, because the binding crate keeps its Cargo test harness and can test PyO3 registration and calls directly.
 - Good, because raw Cargo cross-target builds exercise the independently reusable and optionally publishable Rust core without accidentally treating the private binding as a standalone Rust artifact.
 - Bad, because workspace metadata and lockfiles require synchronized validation.
+- Bad, because the native stub must remain synchronized with exported PyO3 functions.
 - Bad, because the MSRV job adds CI time and can constrain dependency upgrades until maintainers deliberately raise the contract.
 - Bad, because CPython ABI mode increases the release matrix substantially.
 - Bad, because `abi3` restricts extension code to Python's limited API even though it reduces the matrix to one wheel per platform.
@@ -72,7 +75,7 @@ Generation and release checks must confirm that:
 - the core `[package].name` is `rust_project_name`;
 - the core `[lib].name` is `rust_package_name`;
 - `rust_package_name` is the underscore normalization of `rust_project_name`;
-- the binding module is `{{ cookiecutter.package_name }}`;
+- the binding module is `{{ cookiecutter.package_name }}._native` and its public exports have matching stubs;
 - both crates use the workspace version; and
 - both crates inherit the declared workspace MSRV;
 - core Cargo tests run without Python while binding Cargo tests use the selected project interpreter; and

@@ -16,6 +16,10 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+{% if cookiecutter.add_rust_extension %}
+    "Programming Language :: Rust",
+{% endif %}
 {%- for version in cookiecutter.python_versions %}
     "Programming Language :: Python :: {{ version }}",
 {%- endfor %}
@@ -80,7 +84,7 @@ build-backend = "maturin"
 [tool.maturin]
 bindings = "pyo3"
 manifest-path = "rust/python/Cargo.toml"
-module-name = "{{cookiecutter.package_name}}.{{cookiecutter.package_name}}"
+module-name = "{{cookiecutter.package_name}}._native"
 python-source = "src"
 {% else -%}
 [build-system]

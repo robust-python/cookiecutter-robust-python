@@ -194,11 +194,51 @@ def test_rust_core_name_mapping(robust_demo: Path) -> None:
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 def test_rust_python_binding_name_mapping(robust_demo: Path) -> None:
     manifest = toml.load(robust_demo / "rust/python/Cargo.toml")
+    pyproject = toml.load(robust_demo / "pyproject.toml")
 
-    assert (manifest["package"]["name"], manifest["lib"]["name"]) == (
+    assert (
+        manifest["package"]["name"],
+        manifest["lib"]["name"],
+        pyproject["tool"]["maturin"]["module-name"],
+    ) == (
         "robust-python-demo-maturin-python",
-        "robust_python_demo_maturin",
+        "_native",
+        "robust_python_demo_maturin._native",
     )
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+def test_rust_python_binding_has_typed_private_facade(robust_demo: Path) -> None:
+    package = robust_demo / "src/robust_python_demo_maturin"
+
+    assert (
+        (package / "py.typed").is_file(),
+        (package / "_native.pyi").read_text(encoding="utf-8"),
+        "from ._native import sum_as_string" in (package / "__init__.py").read_text(encoding="utf-8"),
+    ) == (True, "def sum_as_string(a: int, b: int) -> str: ...\n", True)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_python_project_removes_native_stub(robust_demo: Path) -> None:
+    package = robust_demo / "src/robust_python_demo_python"
+
+    assert not (package / "_native.pyi").exists()
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
+def test_project_classifiers_describe_typing_and_rust(
+    robust_demo: Path,
+    robust_demo__add_rust_extension: bool,
+) -> None:
+    classifiers = set(toml.load(robust_demo / "pyproject.toml")["project"]["classifiers"])
+
+    assert (
+        "Typing :: Typed" in classifiers,
+        "Programming Language :: Rust" in classifiers,
+    ) == (True, robust_demo__add_rust_extension)
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -482,6 +522,8 @@ def test_rust_python_binding_unit_test_calls_registered_function(robust_demo: Pa
         "#[cfg(test)]",
         "#[test]",
         "Python::attach",
+        'PyModule::new(python, "_native")',
+        "_native(&module)",
         '.getattr("sum_as_string")',
         ".call1(",
     }

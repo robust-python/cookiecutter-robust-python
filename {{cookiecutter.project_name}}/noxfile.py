@@ -1,8 +1,13 @@
 """Noxfile for the {{cookiecutter.project_name}} project."""
 
+import argparse
+{% if cookiecutter.add_rust_extension -%}
+import json
+{% endif -%}
 import os
 import shlex
 import shutil
+import tempfile
 from pathlib import Path
 from textwrap import dedent
 from typing import List
@@ -24,6 +29,7 @@ SCRIPTS_FOLDER: Path = REPO_ROOT / "scripts"
 RUST_MANIFEST: Path = REPO_ROOT / "rust" / "Cargo.toml"
 RUST_CORE_MANIFEST: Path = REPO_ROOT / "rust" / "core" / "Cargo.toml"
 RUST_PYTHON_MANIFEST: Path = REPO_ROOT / "rust" / "python" / "Cargo.toml"
+CHANGELOG_PATH: Path = REPO_ROOT / "CHANGELOG.md"
 RUST_VERSION: str = "{{cookiecutter.rust_version}}"
 
 PROJECT_NAME: str = "{{cookiecutter.project_name}}"
@@ -336,7 +342,7 @@ def build_rust(session: Session) -> None:
 def _check_rust_semver(session: Session) -> None:
     """Install the current checker and compare the published Rust API."""
     session.run("cargo", "install", "cargo-semver-checks", "--locked", external=True)
-    session.run("python", SCRIPTS_FOLDER / "release.py", "check-rust-semver", external=True)
+    session.run("python", SCRIPTS_FOLDER / "check_rust_semver.py", external=True)
 
 
 @nox.session(python=False, name="check-rust-semver", tags=[QUALITY, RELEASE])
@@ -387,71 +393,344 @@ def build_container(session: Session) -> None:
 
 @nox.session(python=False, name="prepare-release", tags=[RELEASE])
 def prepare_release(session: Session) -> None:
-    """Create a validated local release branch and commit transactionally."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "prepare", *session.posargs, external=True)
+    """Have Commitizen update the version and changelog without committing or tagging."""
+    if len(session.posargs) != 1:
+        session.error("Pass exactly one MAJOR, MINOR, PATCH, or explicit SemVer version.")
 
+    requested_version: str = session.posargs[0]
+    bump_arguments: list[str] = []
+    if requested_version.upper() in {"MAJOR", "MINOR", "PATCH"}:
+        bump_arguments.extend(("--increment", requested_version.upper()))
+    else:
+        bump_arguments.append(requested_version)
+    session.run(
+        "uv",
+        "run",
+        "--locked",
+        "cz",
+        "bump",
+        *bump_arguments,
+        "--version-files-only",
+        "--changelog",
+        "--check-consistency",
+        "--yes",
+        external=True,
+    )
+{% if cookiecutter.add_rust_extension %}
+    session.run("cargo", "check", "--workspace", "--manifest-path", RUST_MANIFEST, external=True)
+{% endif %}
 
 @nox.session(python=False, name="validate-release", tags=[RELEASE])
 def validate_release(session: Session) -> None:
-    """Validate synchronized release metadata without publishing or tagging."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "validate", external=True)
-{% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+    """Validate Commitizen metadata and locked dependency state."""
+    project_version: str = _commitizen_project_version(session)
+    if not CHANGELOG_PATH.is_file():
+        session.error("CHANGELOG.md does not exist; run prepare-release first.")
+    changelog_heading: str = f"## v{project_version} ("
+    changelog_headings: list[str] = [
+        line for line in CHANGELOG_PATH.read_text(encoding="utf-8").splitlines() if line.startswith(changelog_heading)
+    ]
+    if len(changelog_headings) != 1:
+        session.error(f"CHANGELOG.md must contain exactly one {changelog_heading!r} heading.")
+    session.run("uv", "lock", "--check", external=True)
+{% if cookiecutter.add_rust_extension %}
+    metadata_text: object = session.run(
+        "cargo",
+        "metadata",
+        "--locked",
+        "--no-deps",
+        "--format-version",
+        "1",
+        "--manifest-path",
+        RUST_MANIFEST,
+        silent=True,
+        external=True,
+    )
+    if not isinstance(metadata_text, str):
+        session.error("Cargo did not return workspace metadata.")
+    metadata: object = json.loads(metadata_text)
+    if not isinstance(metadata, dict) or not isinstance(metadata.get("packages"), list):
+        session.error("Cargo returned malformed workspace metadata.")
+    cargo_versions: set[str] = {
+        package["version"]
+        for package in metadata["packages"]
+        if isinstance(package, dict) and isinstance(package.get("version"), str)
+    }
+    if cargo_versions != {project_version}:
+        session.error(f"Cargo workspace versions {sorted(cargo_versions)!r} do not match Commitizen {project_version}.")
+    session.run("cargo", "package", "--locked", "--manifest-path", RUST_CORE_MANIFEST, external=True)
+{% endif %}{% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+    session.run(
+        "cargo",
+        "publish",
+        "--dry-run",
+        "--locked",
+        "--manifest-path",
+        RUST_CORE_MANIFEST,
+        external=True,
+    )
     _check_rust_semver(session)
+
+{% else %}
 {% endif %}
+@nox.session(python=False, name="validate-release-tag", tags=[RELEASE])
+def validate_release_tag(session: Session) -> None:
+    """Require an annotated release tag matching Commitizen's project version."""
+    if len(session.posargs) not in {1, 2}:
+        session.error("Pass a release tag and optional main branch ref.")
+    tag: str = session.posargs[0]
+    main_ref: str = session.posargs[1] if len(session.posargs) == 2 else "origin/main"
+    expected_tag: str = f"v{_commitizen_project_version(session)}"
+    if tag != expected_tag:
+        session.error(f"Release tag {tag!r} does not match {expected_tag!r}.")
+    tag_type: object = session.run("git", "cat-file", "-t", f"refs/tags/{tag}", silent=True, external=True)
+    if not isinstance(tag_type, str) or tag_type.strip() != "tag":
+        session.error(f"Release tag {tag!r} must be annotated.")
+    session.run(
+        "git",
+        "merge-base",
+        "--is-ancestor",
+        f"refs/tags/{tag}^0",
+        main_ref,
+        external=True,
+    )
+
+
+def _commitizen_project_version(session: Session) -> str:
+    """Read the authoritative project version from Commitizen's provider."""
+    project_version: object = session.run(
+        "uv",
+        "run",
+        "--locked",
+        "cz",
+        "version",
+        "--project",
+        silent=True,
+        external=True,
+    )
+    if not isinstance(project_version, str):
+        session.error("Commitizen did not return the project version.")
+    version: str = project_version.strip()
+    if not version:
+        session.error("Commitizen returned an empty project version.")
+    return version
 
 
 @nox.session(python=False, name="build-release", tags=[RELEASE, BUILD])
 def build_release(session: Session) -> None:
-    """Build one pure-Python or Maturin host/matrix release cell."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "build", *session.posargs, external=True)
+    """Build and consumer-test one host-compatible release cell."""
+    kind, out_dir, target, python_request = _release_build_arguments(session.posargs)
+    existing_artifacts: list[Path] = _release_artifacts(out_dir)
+    if existing_artifacts:
+        session.error(f"Release output directory {out_dir} already contains distribution artifacts.")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    concrete_python: str | None = None
+    if kind in {"wheel", "all"}:
+        concrete_python = _resolve_python(session, python_request or DEFAULT_PYTHON_VERSION)
+    _build_release_cell(session, kind, out_dir, target, concrete_python)
+    artifacts: list[Path] = _release_artifacts(out_dir)
+    if not artifacts:
+        session.error(f"No release artifacts were built in {out_dir}.")
+    session.run("uv", "run", "--locked", "twine", "check", "--strict", *artifacts, external=True)
+    for artifact in artifacts:
+        _smoke_test_release_artifact(session, artifact, concrete_python or DEFAULT_PYTHON_VERSION)
 
 
-@nox.session(python=False, name="extract-release-notes", tags=[RELEASE])
-def extract_release_notes(session: Session) -> None:
-    """Extract one exact committed changelog section into a release body."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "extract-notes", *session.posargs, external=True)
+def _release_artifacts(out_dir: Path) -> list[Path]:
+    """List built Python distributions in deterministic order."""
+    return sorted((*out_dir.glob("*.whl"), *out_dir.glob("*.tar.gz")))
 
 
-@nox.session(python=False, name="finalize-release", tags=[RELEASE])
-def finalize_release(session: Session) -> None:
-    """Validate and create an idempotent annotated exact-commit release tag."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "finalize", *session.posargs, external=True)
+def _resolve_python(session: Session, request: str) -> str:
+    """Resolve one concrete Python executable through uv."""
+    executable: object = session.run("uv", "python", "find", request, silent=True, external=True)
+    if not isinstance(executable, str) or not executable.strip():
+        session.error(f"uv did not resolve Python request {request!r}.")
+    return executable.strip()
 
 
-@nox.session(python=False, name="write-artifact-manifest", tags=[RELEASE])
-def write_artifact_manifest(session: Session) -> None:
-    """Create one manifest after CI aggregates all release artifacts."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "manifest", *session.posargs, external=True)
+def _release_build_arguments(arguments: list[str]) -> tuple[str, Path, str | None, str | None]:
+    """Parse the portable release-build cell contract."""
+    parser = argparse.ArgumentParser(prog="nox -s build-release --")
+    parser.add_argument("--kind", choices=("wheel", "sdist", "all"), default="all")
+    parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist")
+    parser.add_argument("--target")
+    parser.add_argument("--python")
+    options: argparse.Namespace = parser.parse_args(arguments)
+    return (
+        str(options.kind),
+        Path(options.out_dir).resolve(),
+        None if options.target is None else str(options.target),
+        None if options.python is None else str(options.python),
+    )
+
+{% if cookiecutter.add_rust_extension %}
+def _build_release_cell(
+    session: Session,
+    kind: str,
+    out_dir: Path,
+    target: str | None,
+    python_executable: str | None,
+) -> None:
+    """Build one Maturin release cell."""
+    if kind in {"wheel", "all"}:
+        supported_targets: set[str] = {
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+            "x86_64-apple-darwin",
+            "aarch64-apple-darwin",
+            "x86_64-pc-windows-msvc",
+        }
+        if target is None:
+            session.error("Maturin wheel builds require an explicit supported --target.")
+        if target not in supported_targets:
+            session.error(f"Unsupported Maturin release target {target!r}.")
+        wheel_command: list[str | Path] = [
+            "uv",
+            "run",
+            "--locked",
+            "maturin",
+            "build",
+            "--locked",
+            "--release",
+            "--out",
+            out_dir,
+        ]
+        wheel_command.extend(("--target", target))
+        if target in {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}:
+            wheel_command.extend(("--zig", "--manylinux", "2014"))
+        if python_executable is not None:
+            wheel_command.extend(("--interpreter", python_executable))
+        session.run(*wheel_command, external=True)
+    if kind in {"sdist", "all"}:
+        if kind == "sdist" and (target is not None or python_executable is not None):
+            session.error("sdist builds do not accept --target or --python.")
+        session.run("uv", "run", "--locked", "maturin", "sdist", "--out", out_dir, external=True)
+{% else %}
+def _build_release_cell(
+    session: Session,
+    kind: str,
+    out_dir: Path,
+    target: str | None,
+    python_executable: str | None,
+) -> None:
+    """Build one pure-Python release cell."""
+    if target is not None:
+        session.error("Pure-Python builds do not accept --target.")
+    python_arguments: list[str] = [] if python_executable is None else ["--python", python_executable]
+    if kind in {"wheel", "all"}:
+        session.run("uv", "build", "--wheel", "--out-dir", out_dir, *python_arguments, external=True)
+    if kind in {"sdist", "all"}:
+        session.run("uv", "build", "--sdist", "--out-dir", out_dir, external=True)
+{% endif %}
+
+def _smoke_test_release_artifact(session: Session, artifact: Path, python_request: str) -> None:
+    """Install one wheel or sdist as a consumer and exercise its import."""
+    with tempfile.TemporaryDirectory(prefix="release-smoke-") as temporary_directory:
+        environment: Path = Path(temporary_directory) / "environment"
+        session.run("uv", "venv", environment, "--python", python_request, external=True)
+        session.run("uv", "pip", "install", "--python", environment, "--no-deps", artifact, external=True)
+        python: Path = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        smoke_code: str = (
+            f"import {PACKAGE_NAME} as package; "
+            "sample = getattr(package, 'sum_as_string', None); "
+            "result = None if sample is None else sample(1, 2); "
+            "assert result in (None, '3')"
+        )
+        session.run(python, "-c", smoke_code, external=True)
 
 
-@nox.session(python=False, name="verify-release-index", tags=[RELEASE])
-def verify_release_index(session: Session) -> None:
-    """Require an exact artifact-manifest match at TestPyPI or PyPI."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "verify-index", *session.posargs, external=True)
+@nox.session(python=False, name="smoke-test-release", tags=[RELEASE])
+def smoke_test_release(session: Session) -> None:
+    """Install and import one host-compatible wheel or source distribution."""
+    artifact, python_request = _release_smoke_request(session)
+    if not (artifact.suffix == ".whl" or artifact.name.endswith(".tar.gz")):
+        session.error(f"Release artifact {artifact} is not a wheel or source distribution.")
+    _smoke_test_release_artifact(session, artifact, python_request)
 
 
-@nox.session(python=False, name="resolve-release-identity", tags=[RELEASE])
-def resolve_release_identity(session: Session) -> None:
-    """Resolve explicit workflow inputs into a validated release identity."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "resolve-identity", *session.posargs, external=True)
+def _release_smoke_request(session: Session) -> tuple[Path, str]:
+    """Parse one release artifact and optional Python request from Nox arguments."""
+    if len(session.posargs) not in {1, 3}:
+        session.error("Pass an artifact and, optionally, --python <request>.")
+    artifact: Path = Path(session.posargs[0]).resolve()
+    python_request: str = DEFAULT_PYTHON_VERSION
+    if len(session.posargs) == 3:
+        if session.posargs[1] != "--python":
+            session.error("The only optional argument is --python <request>.")
+        python_request = session.posargs[2]
+    if not artifact.is_file():
+        session.error(f"Release artifact {artifact} does not exist.")
+    return artifact, python_request
 
 
-@nox.session(python=False, name="inspect-crate-release", tags=[RELEASE])
-def inspect_crate_release(session: Session) -> None:
-    """Classify an immutable crates.io release as missing, identical, or conflicting."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "crate-state", *session.posargs, external=True)
+@nox.session(python=False, name="validate-release-sdist", tags=[RELEASE])
+def validate_release_sdist(session: Session) -> None:
+    """Build, install, and import one source distribution as a consumer."""
+    artifact, python_request = _release_smoke_request(session)
+    if not artifact.name.endswith(".tar.gz"):
+        session.error("Pass one .tar.gz source distribution and optional --python <request>.")
+    _smoke_test_release_artifact(session, artifact, python_request)
 
 
-@nox.session(python=False, name="publish-github-release", tags=[RELEASE])
-def publish_github_release(session: Session) -> None:
-    """Create or exactly verify an immutable GitHub Release."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "github-release", *session.posargs, external=True)
+@nox.session(python=False, name="release-notes", tags=[RELEASE])
+def release_notes(session: Session) -> None:
+    """Write Commitizen's notes for one version to a forge-ready Markdown file."""
+    if len(session.posargs) != 2:
+        session.error("Pass a version or tag and an output Markdown path.")
+    version: str = session.posargs[0].removeprefix("v")
+    project_version: str = _commitizen_project_version(session)
+    if version != project_version:
+        session.error(f"Requested notes for {version}, but Commitizen reports {project_version}.")
+    output_path: Path = Path(session.posargs[1])
+    notes: object = session.run(
+        "uv",
+        "run",
+        "--locked",
+        "cz",
+        "changelog",
+        version,
+        "--dry-run",
+        silent=True,
+        external=True,
+    )
+    if not isinstance(notes, str) or not notes.strip():
+        session.error(f"Commitizen produced no release notes for {version}.")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(notes.rstrip() + "\n", encoding="utf-8")
 
 
-@nox.session(python=False, name="open-release-backmerge", tags=[RELEASE])
-def open_release_backmerge(session: Session) -> None:
-    """Create or exactly verify the non-destructive release backmerge PR."""
-    session.run("python", SCRIPTS_FOLDER / "release.py", "backmerge", *session.posargs, external=True)
+@nox.session(python=False, name="publish-python", tags=[RELEASE])
+def publish_python(session: Session) -> None:
+    """Publish explicitly selected Python artifacts with provider-supplied credentials."""
+    parser = argparse.ArgumentParser(prog="nox -s publish-python --")
+    parser.add_argument("--repository-url")
+    parser.add_argument("--trusted-publishing", choices=("automatic", "always", "never"), default="automatic")
+    parser.add_argument("artifacts", nargs="+", type=Path)
+    options: argparse.Namespace = parser.parse_args(session.posargs)
+    artifacts: list[Path] = sorted({Path(artifact).resolve() for artifact in options.artifacts})
+    invalid_artifacts: list[Path] = [
+        artifact
+        for artifact in artifacts
+        if not artifact.is_file() or not (artifact.suffix == ".whl" or artifact.name.endswith(".tar.gz"))
+    ]
+    if invalid_artifacts:
+        session.error(f"Invalid Python release artifacts: {invalid_artifacts!r}.")
+    session.run("uv", "run", "--locked", "twine", "check", "--strict", *artifacts, external=True)
+    upload_arguments: list[str] = ["--trusted-publishing", str(options.trusted_publishing)]
+    if options.repository_url is not None:
+        upload_arguments.extend(("--publish-url", str(options.repository_url)))
+    session.run("uv", "publish", *upload_arguments, *artifacts, external=True)
+
+
+{% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package -%}
+@nox.session(python=False, name="publish-rust", tags=[RELEASE])
+def publish_rust(session: Session) -> None:
+    """Publish the reusable Rust core with provider-supplied credentials."""
+    session.run("cargo", "publish", "--locked", "--manifest-path", RUST_CORE_MANIFEST, *session.posargs, external=True)
+
+
+{% endif -%}
 
 
 @nox.session(python=False)

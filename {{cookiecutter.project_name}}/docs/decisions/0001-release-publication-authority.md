@@ -1,6 +1,6 @@
 # Release publication authority
 
-- Status: accepted
+- Status: superseded by [ADR 0003](0003-provider-neutral-tag-releases.md)
 - Date: {% now 'utc', '%Y-%m-%d' %}
 - Decision makers: project maintainers
 - Consulted: contributors

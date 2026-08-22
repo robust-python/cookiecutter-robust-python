@@ -30,6 +30,78 @@ definitions:
       memory: 2048
 
 pipelines:
+  # A maintainer-created annotated tag is the release authority. Bitbucket
+  # validates and builds it, but publication remains a local maintainer action
+  # because PyPI and crates.io do not accept Bitbucket as a trusted publisher.
+  tags:
+    'v*':
+      - step:
+          name: Validate Release Tag
+{% if cookiecutter.add_rust_extension %}
+          image: rust:latest
+{% endif %}
+          clone:
+            depth: full
+          caches:
+            - uv-deps
+          script:
+{% if cookiecutter.add_rust_extension %}
+            - curl -LsSf https://astral.sh/uv/install.sh | sh
+            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+{% endif %}
+            - export UV_CACHE_DIR=.uv-cache
+            - git fetch origin main:refs/remotes/origin/main --tags
+            - uv run --locked nox -s validate-release
+            - uv run --locked nox -s validate-release-tag -- "$BITBUCKET_TAG"
+{% if not cookiecutter.add_rust_extension %}
+      - step:
+          name: Build Release Artifacts
+          caches:
+            - uv-deps
+          script:
+            - export UV_CACHE_DIR=.uv-cache
+            - uv run --locked nox -s build-release -- --kind all --out-dir dist
+          artifacts:
+            - dist/**
+{% else %}
+      - step:
+          name: Build Release Source Distribution
+          image: rust:latest
+          script:
+            - curl -LsSf https://astral.sh/uv/install.sh | sh
+            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+            - uv run --locked nox -s build-release -- --kind sdist --out-dir dist
+          artifacts:
+            - dist/**
+      - parallel:
+          steps:
+{% if cookiecutter.rust_python_abi == 'abi3' %}
+            - step:
+                name: Build Linux x86-64 abi3 Wheel
+                image: rust:latest
+                script:
+                  - curl -LsSf https://astral.sh/uv/install.sh | sh
+                  - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+                  - uv python install "{{ cookiecutter.min_python_version }}"
+                  - uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --python "{{ cookiecutter.min_python_version }}" --out-dir dist
+                artifacts:
+                  - dist/**
+{% else %}
+{% for python in cookiecutter.python_versions %}
+            - step:
+                name: Build Linux x86-64 CPython {{ python }} Wheel
+                image: rust:latest
+                script:
+                  - curl -LsSf https://astral.sh/uv/install.sh | sh
+                  - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+                  - uv python install "{{ python }}"
+                  - uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --python "{{ python }}" --out-dir dist
+                artifacts:
+                  - dist/**
+{% endfor %}
+{% endif %}
+{% endif %}
+
   # Default pipeline for pushes to any branch
   default:
     - step:
@@ -46,7 +118,7 @@ pipelines:
         after-script:
           - echo "Python quality checks completed"
 
-{% if cookiecutter.add_rust_extension -%}
+{% if cookiecutter.add_rust_extension %}
     - step:
         name: Rust Quality Checks
         image: rust:latest
@@ -58,7 +130,7 @@ pipelines:
           - uvx nox -s lint-rust
         after-script:
           - echo "Rust quality checks completed"
-{%- endif %}
+{% endif %}
 
     - step:
         name: Security Checks
@@ -243,7 +315,7 @@ pipelines:
                 - tests/results/*.xml
                 - coverage.xml
 
-{% if cookiecutter.add_rust_extension -%}
+{% if cookiecutter.add_rust_extension %}
           - step:
               name: Test Rust
               image: rust:latest
@@ -251,7 +323,7 @@ pipelines:
                 - curl -LsSf https://astral.sh/uv/install.sh | sh
                 - export PATH="$PATH:/root/.cargo/bin"
                 - uvx nox -s tests-rust
-{%- endif %}
+{% endif %}
 
   # Pipeline for main/master branch
   branches:
@@ -268,17 +340,17 @@ pipelines:
             - uvx nox -t quality
             - uv cache prune --ci
 
-{% if cookiecutter.add_rust_extension -%}
+{% if cookiecutter.add_rust_extension %}
       - step:
           name: Rust Quality Checks
           image: rust:latest
           script:
             - rustup component add rustfmt clippy
             - curl -LsSf https://astral.sh/uv/install.sh | sh
-            - export PATH="$PATH:/root/.cargo/bin"
+            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
             - uvx nox -s format-rust
             - uvx nox -s lint-rust
-{%- endif %}
+{% endif %}
 
       - step:
           name: Security Checks
@@ -461,7 +533,7 @@ pipelines:
                   - tests/results/*.xml
                   - coverage.xml
 
-{% if cookiecutter.add_rust_extension -%}
+{% if cookiecutter.add_rust_extension %}
             - step:
                 name: Test Rust
                 image: rust:latest
@@ -469,7 +541,7 @@ pipelines:
                   - curl -LsSf https://astral.sh/uv/install.sh | sh
                   - export PATH="$PATH:/root/.cargo/bin"
                   - uvx nox -s tests-rust
-{%- endif %}
+{% endif %}
 
       - step:
           name: Build Package
@@ -486,6 +558,53 @@ pipelines:
 
   # Pipeline for pull requests
   pull-requests:
+    'release/*':
+      - step:
+          name: Validate Release Metadata
+{% if cookiecutter.add_rust_extension %}
+          image: rust:latest
+{% endif %}
+          caches:
+            - uv-deps
+          script:
+{% if cookiecutter.add_rust_extension %}
+            - curl -LsSf https://astral.sh/uv/install.sh | sh
+            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+{% endif %}
+            - export UV_CACHE_DIR=.uv-cache
+            - uv run --locked nox -s validate-release
+{% if not cookiecutter.add_rust_extension %}
+      - step:
+          name: Build Release Artifacts
+          caches:
+            - uv-deps
+          script:
+            - export UV_CACHE_DIR=.uv-cache
+            - uv run --locked nox -s build-release -- --kind all --out-dir dist
+          artifacts:
+            - dist/**
+{% else %}
+      - step:
+          name: Build Release Source Distribution
+          image: rust:latest
+          script:
+            - curl -LsSf https://astral.sh/uv/install.sh | sh
+            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+            - uv run --locked nox -s build-release -- --kind sdist --out-dir dist
+          artifacts:
+            - dist/**
+      - step:
+          name: Build Host Native Wheel
+          image: rust:latest
+          script:
+            - curl -LsSf https://astral.sh/uv/install.sh | sh
+            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+            - uv python install "{{ cookiecutter.max_python_version }}"
+            - uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --python "{{ cookiecutter.max_python_version }}" --out-dir dist
+          artifacts:
+            - dist/**
+{% endif %}
+
     '**':
       - step:
           name: Python Quality Checks
@@ -499,7 +618,7 @@ pipelines:
             - uvx nox -t quality
             - uv cache prune --ci
 
-{% if cookiecutter.add_rust_extension -%}
+{% if cookiecutter.add_rust_extension %}
       - step:
           name: Rust Quality Checks
           image: rust:latest
@@ -509,7 +628,7 @@ pipelines:
             - export PATH="$PATH:/root/.cargo/bin"
             - uvx nox -s format-rust
             - uvx nox -s lint-rust
-{%- endif %}
+{% endif %}
 
       - step:
           name: Security Checks
@@ -571,7 +690,7 @@ pipelines:
                   - uvx nox -s tests-python-3.14
                   - uv cache prune --ci
 
-{% if cookiecutter.add_rust_extension -%}
+{% if cookiecutter.add_rust_extension %}
             - step:
                 name: Test Rust
                 image: rust:latest
@@ -579,4 +698,4 @@ pipelines:
                   - curl -LsSf https://astral.sh/uv/install.sh | sh
                   - export PATH="$PATH:/root/.cargo/bin"
                   - uvx nox -s tests-rust
-{%- endif %}
+{% endif %}

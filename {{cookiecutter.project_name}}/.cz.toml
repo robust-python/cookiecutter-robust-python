@@ -1,7 +1,7 @@
 [tool.commitizen]
 tag_format = "v$version"
 version = "{{ cookiecutter.version }}"
-version_scheme = "pep440"
+version_scheme = "semver2"
 version_provider = "uv"
 {% if cookiecutter.add_rust_extension -%}
 version_files = [
@@ -16,3 +16,4 @@ major_version_zero = true
 commit_msg_file = ".git/COMMIT_EDITMSG"
 retry_after_failure = true
 update_changelog_on_bump = true
+changelog_merge_prerelease = true

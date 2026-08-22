@@ -26,6 +26,11 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
+{% if cookiecutter.add_rust_extension %}
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+{% endif %}
       - name: Validate the release
         run: uv run --locked nox -s validate-release
 

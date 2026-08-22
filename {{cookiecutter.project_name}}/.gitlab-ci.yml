@@ -17,6 +17,10 @@ stages:
   - test
   - security
   - build
+  - release-validate
+  - release-build
+  - release-publish
+  - release-page
 
 # Global cache configuration for uv
 .uv-cache: &uv-cache
@@ -173,7 +177,7 @@ test-python-macos:
     - saas-macos-medium-m1
   before_script:
     - curl -LsSf https://astral.sh/uv/install.sh | sh
-    - export PATH="$PATH:$HOME/.cargo/bin"
+    - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
   script:
     - uvx nox -s tests-python-3.14
   artifacts:
@@ -311,3 +315,253 @@ pages:
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
       changes: *docs-files
+
+# Releases are prepared on release/* merge requests and published only from an
+# annotated v* tag created by a maintainer after the release reaches main.
+release-validate:
+  stage: release-validate
+{% if cookiecutter.add_rust_extension %}
+  image: rust:latest
+  before_script:
+    - curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+{% else %}
+  <<: *uv-cache
+{% endif %}
+  script:
+    - uv run --locked nox -s validate-release
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//
+
+release-validate-tag:
+  stage: release-validate
+  <<: *uv-cache
+  needs: [release-validate]
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - git fetch origin main:refs/remotes/origin/main --tags
+    - uv run --locked nox -s validate-release-tag -- "$CI_COMMIT_TAG"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+
+{% if not cookiecutter.add_rust_extension -%}
+release-build-python:
+  stage: release-build
+  <<: *uv-cache
+  needs: [release-validate]
+  script:
+    - uv run --locked nox -s build-release -- --kind all --out-dir dist
+  artifacts:
+    paths: [dist/]
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//
+{% else -%}
+release-build-sdist:
+  stage: release-build
+  image: rust:latest
+  needs: [release-validate]
+  before_script:
+    - curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+  script:
+    - uv run --locked nox -s build-release -- --kind sdist --out-dir dist
+  artifacts:
+    paths: [dist/]
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//
+
+release-build-linux-x86-64:
+  stage: release-build
+  image: rust:latest
+  needs: [release-validate]
+  parallel:
+    matrix:
+{% if cookiecutter.rust_python_abi == 'abi3' %}
+      - PYTHON_VERSION: ["{{ cookiecutter.min_python_version }}"]
+{% else %}
+      - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+{% endif %}
+  before_script:
+    - curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+    - uv python install "$PYTHON_VERSION"
+  script:
+    - uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --python "$PYTHON_VERSION" --out-dir dist
+  artifacts:
+    paths: [dist/]
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//
+
+release-build-linux-arm64:
+  stage: release-build
+  image: rust:latest
+  tags: [saas-linux-medium-arm64]
+  needs: [release-validate]
+  parallel:
+    matrix:
+{% if cookiecutter.rust_python_abi == 'abi3' %}
+      - PYTHON_VERSION: ["{{ cookiecutter.min_python_version }}"]
+{% else %}
+      - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+{% endif %}
+  before_script:
+    - curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+    - uv python install "$PYTHON_VERSION"
+  script:
+    - uv run --locked nox -s build-release -- --kind wheel --target aarch64-unknown-linux-gnu --python "$PYTHON_VERSION" --out-dir dist
+  artifacts:
+    paths: [dist/]
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//
+
+release-build-macos-arm64:
+  stage: release-build
+  tags: [saas-macos-medium-m1]
+  needs: [release-validate]
+  parallel:
+    matrix:
+{% if cookiecutter.rust_python_abi == 'abi3' %}
+      - PYTHON_VERSION: ["{{ cookiecutter.min_python_version }}"]
+{% else %}
+      - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+{% endif %}
+  before_script:
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+    - curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+    - uv python install "$PYTHON_VERSION"
+  script:
+    - uv run --locked nox -s build-release -- --kind wheel --target aarch64-apple-darwin --python "$PYTHON_VERSION" --out-dir dist
+  artifacts:
+    paths: [dist/]
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//
+
+release-build-macos-x86-64:
+  stage: release-build
+  tags: [macos-x86-64]
+  needs: [release-validate]
+  parallel:
+    matrix:
+{% if cookiecutter.rust_python_abi == 'abi3' %}
+      - PYTHON_VERSION: ["{{ cookiecutter.min_python_version }}"]
+{% else %}
+      - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+{% endif %}
+  before_script:
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+    - curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+    - uv python install "$PYTHON_VERSION"
+  script:
+    - uv run --locked nox -s build-release -- --kind wheel --target x86_64-apple-darwin --python "$PYTHON_VERSION" --out-dir dist
+  artifacts:
+    paths: [dist/]
+    expire_in: 7 days
+  rules:
+    - if: $GITLAB_RELEASE_ENABLED == "true" && $CI_COMMIT_TAG =~ /^v/
+    - if: $GITLAB_RELEASE_ENABLED == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//
+
+release-build-windows-x64:
+  stage: release-build
+  tags: [saas-windows-medium-amd64]
+  needs: [release-validate]
+  parallel:
+    matrix:
+{% if cookiecutter.rust_python_abi == 'abi3' %}
+      - PYTHON_VERSION: ["{{ cookiecutter.min_python_version }}"]
+{% else %}
+      - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+{% endif %}
+  before_script:
+    - Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile "rustup-init.exe"
+    - .\rustup-init.exe -y --profile minimal
+    - Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
+    - $env:PATH = "$env:USERPROFILE\.local\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
+    - uv python install $env:PYTHON_VERSION
+  script:
+    - uv run --locked nox -s build-release -- --kind wheel --target x86_64-pc-windows-msvc --python $env:PYTHON_VERSION --out-dir dist
+  artifacts:
+    paths: [dist/]
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//
+{% endif %}
+
+{% if not (cookiecutter.add_rust_extension and cookiecutter.publish_rust_package) -%}
+release-publish-python:
+  stage: release-publish
+  <<: *uv-cache
+  needs:
+    - job: release-validate-tag
+      artifacts: false
+{% if not cookiecutter.add_rust_extension %}
+    - job: release-build-python
+      artifacts: true
+{% else %}
+    - job: release-build-sdist
+      artifacts: true
+    - job: release-build-linux-x86-64
+      artifacts: true
+    - job: release-build-linux-arm64
+      artifacts: true
+    - job: release-build-macos-arm64
+      artifacts: true
+    - job: release-build-macos-x86-64
+      artifacts: true
+    - job: release-build-windows-x64
+      artifacts: true
+{% endif %}
+  environment: pypi
+  id_tokens:
+    PYPI_ID_TOKEN:
+      aud: pypi
+  script:
+    - uv run --locked nox -s publish-python -- --trusted-publishing always dist/*.whl dist/*.tar.gz
+  rules:
+    - if: $GITLAB_RELEASE_ENABLED == "true" && $CI_COMMIT_TAG =~ /^v/
+
+release-notes:
+  stage: release-page
+  <<: *uv-cache
+  needs: [release-publish-python]
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - git fetch --tags
+    - uv run --locked nox -s release-notes -- "$CI_COMMIT_TAG" release-notes.md
+  artifacts:
+    paths: [release-notes.md]
+    expire_in: 7 days
+  rules:
+    - if: $GITLAB_RELEASE_ENABLED == "true" && $CI_COMMIT_TAG =~ /^v/
+
+release-page:
+  stage: release-page
+  image: registry.gitlab.com/gitlab-org/cli:latest
+  needs:
+    - job: release-notes
+      artifacts: true
+  script:
+    - echo "Creating GitLab Release $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: Release $CI_COMMIT_TAG
+    description: ./release-notes.md
+  rules:
+    - if: $GITLAB_RELEASE_ENABLED == "true" && $CI_COMMIT_TAG =~ /^v/
+{% endif %}

@@ -37,6 +37,8 @@ Chosen option: **A Cargo workspace with separate core and Python binding crates*
 
 The core and binding crates inherit the workspace version. `pyproject.toml` remains release-version authority. The core crate is not publishable unless `publish_rust_package` is enabled. The selected `rust_python_abi` determines whether CI builds one compatible wheel per platform (`abi3`) or one wheel per configured Python version (`cpython`).
 
+Linux release wheels use Maturin's Zig integration with the `manylinux2014` policy. The release build interface applies this policy automatically for Linux targets so local, GitHub, GitLab, and Bitbucket builds cannot silently produce host-specific `linux` wheels. Native smoke tests still run on the target architecture.
+
 When core publication is enabled, release validation uses `cargo-semver-checks`
 against the latest stable, non-yanked crates.io release. The first publication
 and a prerelease-only history have no stable baseline and skip this comparison.
@@ -71,7 +73,10 @@ Generic raw-Cargo build automation intentionally targets only the reusable core 
 - Bad, because the Rust test session must select its uv-managed interpreter explicitly rather than relying on whichever Python appears first on `PATH`. On Windows it must also prepend that interpreter's base prefix to `PATH` so the test executable loads the matching Python DLL.
 - Bad, because the private binding has no generic raw-Cargo cross-target build matrix beyond its native Cargo tests; cross-platform binding coverage instead comes from the Maturin wheel matrix.
 - Bad, because the CPython matrix increases CI time, storage, and macOS and Linux ARM runner cost.
-- Neutral, because registry round-trip verification installs only a host-compatible wheel while hashes and pre-upload platform smoke tests cover the other artifacts.
+- Bad, because the locked Zig tool adds a large download, cache, and installation-time cost to Maturin development environments.
+- Bad, because `manylinux2014` establishes a glibc 2.17 floor and can reject future native dependencies that require newer symbols or cannot build through Zig.
+- Neutral, because the template does not produce `musllinux` wheels.
+- Neutral, because each native artifact is smoke-tested on its compatible build runner, but the simplified provider-neutral flow does not add signed provenance, an SBOM, or registry round-trip hash verification.
 - Neutral, because enabling crates.io publication later is supported, while disabling it after public releases cannot remove published versions.
 - Neutral, because the private binding remains a `cdylib`; projects need an additional `rlib` crate type only when external Rust integration tests or downstream Rust code must import it.
 - Neutral, because the test session does not set `PYTHONHOME` or Unix loader variables. Those variables can change interpreter or loader behavior globally and will be added only if a native runner demonstrates a separate resolution failure.

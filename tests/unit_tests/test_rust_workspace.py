@@ -292,10 +292,15 @@ def test_rust_semver_session_delegates_to_release_tool(robust_demo: Path) -> Non
     helper = _nox_function(robust_demo / "noxfile.py", "_check_rust_semver")
     calls = _session_run_calls(helper)
 
-    assert [tuple(_literal_string(argument) for argument in call.args[:4]) for call in calls] == [
+    assert (
+        tuple(_literal_string(argument) for argument in calls[0].args[:4]),
+        tuple(_literal_string(argument) for argument in calls[1].args[:1]),
+        "check_rust_semver.py" in ast.unparse(calls[1]),
+    ) == (
         ("cargo", "install", "cargo-semver-checks", "--locked"),
-        ("python", None, "check-rust-semver"),
-    ]
+        ("python",),
+        True,
+    )
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -337,7 +342,7 @@ def test_maturin_version_supports_scoped_extension_module_configuration(robust_d
 
     assert maturin_requirements == {
         "build-system": ["maturin>=1.9.4,<2.0"],
-        "dependency-groups.dev": ["maturin>=1.9.4,<2.0"],
+        "dependency-groups.dev": ["maturin[zig]>=1.9.4,<2.0"],
     }
 
 

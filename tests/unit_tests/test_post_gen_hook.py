@@ -69,3 +69,16 @@ def test_files_removed_for_bitbucket(robust_demo: Path, removed_relative_path: s
 def test_files_removed_for_no_rust_extension(robust_demo: Path, removed_relative_path: str) -> None:
     path: Path = robust_demo / removed_relative_path
     assert not path.exists()
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
+@pytest.mark.parametrize("robust_demo__publish_rust_package", [False, True], indirect=True)
+def test_check_rust_semver_script_matches_published_core(
+    robust_demo: Path,
+    robust_demo__add_rust_extension: bool,
+    robust_demo__publish_rust_package: bool,
+) -> None:
+    script = robust_demo / "scripts/check_rust_semver.py"
+
+    assert script.exists() is (robust_demo__add_rust_extension and robust_demo__publish_rust_package)

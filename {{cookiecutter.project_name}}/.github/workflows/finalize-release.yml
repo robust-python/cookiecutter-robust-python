@@ -1,232 +1,112 @@
-name: Finalize Release
+name: Publish Release
 
 on:
-  pull_request:
-    branches: [main]
-    types: [closed]
   push:
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Release version without the v prefix
-        required: true
-        type: string
-      commit:
-        description: Exact commit to release; defaults to the selected ref
-        required: false
-        type: string
 
 concurrency:
-  group: finalize-release-{{ "${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.ref_name }}" }}
+  group: publish-release-{{ "${{ github.ref_name }}" }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  resolve:
-    if: github.event_name != 'pull_request' || (github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/'))
-    name: Resolve immutable release identity
-    runs-on: ubuntu-latest
-    outputs:
-      version: {{ "${{ steps.release-pr.outputs.version || steps.release-dispatch.outputs.version || steps.release-tag.outputs.version }}" }}
-      cargo_version: {{ "${{ steps.release-pr.outputs.cargo_version || steps.release-dispatch.outputs.cargo_version || steps.release-tag.outputs.cargo_version }}" }}
-      commit: {{ "${{ steps.release-pr.outputs.commit || steps.release-dispatch.outputs.commit || steps.release-tag.outputs.commit }}" }}
-      tag: {{ "${{ steps.release-pr.outputs.tag || steps.release-dispatch.outputs.tag || steps.release-tag.outputs.tag }}" }}
-    steps:
-      - name: Check out the requested release commit
-        uses: actions/checkout@v7
-        with:
-          ref: {{ "${{ github.event.pull_request.merge_commit_sha || inputs.commit || github.sha }}" }}
-          fetch-depth: 0
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v6
-
-      - name: Resolve merged pull request identity
-        id: release-pr
-        if: github.event_name == 'pull_request'
-        run: uv run --locked nox -s resolve-release-identity -- --event-kind pull_request --commit "{{ "${{ github.event.pull_request.merge_commit_sha }}" }}" --branch "{{ "${{ github.event.pull_request.head.ref }}" }}" --output "$GITHUB_OUTPUT"
-
-      - name: Resolve manual-dispatch identity
-        id: release-dispatch
-        if: github.event_name == 'workflow_dispatch'
-        run: uv run --locked nox -s resolve-release-identity -- --event-kind workflow_dispatch --commit "{{ "${{ inputs.commit || github.sha }}" }}" --version "{{ "${{ inputs.version }}" }}" --output "$GITHUB_OUTPUT"
-
-      - name: Resolve pushed-tag identity
-        id: release-tag
-        if: github.event_name == 'push'
-        run: uv run --locked nox -s resolve-release-identity -- --event-kind push --commit "{{ "${{ github.sha }}" }}" --tag "{{ "${{ github.ref_name }}" }}" --output "$GITHUB_OUTPUT"
-
   validate:
-    name: Revalidate the release commit
-    needs: resolve
+    name: Validate the annotated release tag
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the exact release commit
+      - name: Check out the tagged commit
         uses: actions/checkout@v7
         with:
-          ref: {{ "${{ needs.resolve.outputs.commit }}" }}
           fetch-depth: 0
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
-      - name: Validate versions, locks, changelog, and tag state
-        env:
-          RELEASE_VERSION: {{ "${{ needs.resolve.outputs.version }}" }}
-          RELEASE_COMMIT: {{ "${{ needs.resolve.outputs.commit }}" }}
+{% if cookiecutter.add_rust_extension %}
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+{% endif %}
+      - name: Validate release metadata
         run: uv run --locked nox -s validate-release
 
+      - name: Fetch main release ancestry
+        run: git fetch origin main:refs/remotes/origin/main --tags
+
+      - name: Validate the annotated tag
+        run: uv run --locked nox -s validate-release-tag -- "{{ "${{ github.ref_name }}" }}"
+
   build:
-    name: Build immutable release artifacts
-    needs: [resolve, validate]
-    permissions:
-      contents: read
+    name: Build release artifacts
+    needs: validate
     uses: ./.github/workflows/release-build.yml
     with:
-      ref: {{ "${{ needs.resolve.outputs.commit }}" }}
-      artifact-prefix: release-final
+      ref: {{ "${{ github.sha }}" }}
+      artifact-prefix: release
 
   bundle:
-    name: Assemble release bundle
-    needs: [resolve, build]
+    name: Assemble the checked artifacts
+    needs: build
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the exact release commit
-        uses: actions/checkout@v7
-        with:
-          ref: {{ "${{ needs.resolve.outputs.commit }}" }}
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v6
-
-      - name: Download every native artifact
+      - name: Download every checked artifact
         uses: actions/download-artifact@v4
         with:
-          pattern: release-final-*
+          pattern: release-*
           path: dist
           merge-multiple: true
 
-      - name: Reject duplicate or invalid distributions
-        run: uv run --locked twine check dist/*.whl dist/*.tar.gz
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
 
-      - name: Create the immutable artifact manifest
-        run: uv run --locked nox -s write-artifact-manifest -- dist release-artifacts.json
+      - name: Validate distribution metadata
+        run: uvx twine check --strict dist/*.whl dist/*.tar.gz
 
-      - name: Upload the immutable release bundle
+      - name: Upload the release bundle
         uses: actions/upload-artifact@v4
         with:
-          name: release-bundle-{{ "${{ needs.resolve.outputs.tag }}" }}
+          name: release-bundle
           path: |
-            dist/
-            release-artifacts.json
+            dist/*.whl
+            dist/*.tar.gz
           if-no-files-found: error
           retention-days: 30
-
-  testpypi:
-    name: Publish and verify TestPyPI
-    needs: [resolve, bundle]
-    runs-on: ubuntu-latest
-    environment: testpypi
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Check out the exact release commit
-        uses: actions/checkout@v7
-        with:
-          ref: {{ "${{ needs.resolve.outputs.commit }}" }}
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v6
-
-      - name: Download the immutable release bundle
-        uses: actions/download-artifact@v4
-        with:
-          name: release-bundle-{{ "${{ needs.resolve.outputs.tag }}" }}
-
-      - name: Publish to TestPyPI
-        run: >-
-          uv publish dist/* --trusted-publishing always
-          --publish-url https://test.pypi.org/legacy/
-          --check-url https://test.pypi.org/simple/
-
-      - name: Verify TestPyPI filenames, metadata, and hashes
-        env:
-          RELEASE_VERSION: {{ "${{ needs.resolve.outputs.version }}" }}
-          RELEASE_COMMIT: {{ "${{ needs.resolve.outputs.commit }}" }}
-        run: uv run --locked nox -s verify-release-index -- testpypi release-artifacts.json
-
-  tag:
-    name: Create the protected release tag
-    needs: [resolve, testpypi]
-    runs-on: ubuntu-latest
-    environment: release-tag
-    permissions:
-      contents: write
-    steps:
-      - name: Check out the exact release commit
-        uses: actions/checkout@v7
-        with:
-          ref: {{ "${{ needs.resolve.outputs.commit }}" }}
-          fetch-depth: 0
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v6
-
-      - name: Create or verify the annotated tag
-        run: uv run --locked nox -s finalize-release -- "{{ "${{ needs.resolve.outputs.version }}" }}" "{{ "${{ needs.resolve.outputs.commit }}" }}"
-
-      - name: Push the release tag
-        run: git push origin "refs/tags/{{ "${{ needs.resolve.outputs.tag }}" }}"
 
 {% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
   crates-io:
     name: Publish the Rust core crate
-    needs: [resolve, tag]
+    needs: [validate, bundle]
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
       contents: read
       id-token: write
     steps:
-      - name: Check out the exact release commit
+      - name: Check out the tagged commit
         uses: actions/checkout@v7
-        with:
-          ref: {{ "${{ needs.resolve.outputs.commit }}" }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
-      - name: Package the core crate
-        run: cargo package --locked --manifest-path rust/Cargo.toml --package "{{ cookiecutter.rust_project_name }}"
-
-      - name: Inspect existing crates.io publication
-        id: crate
-        env:
-          VERSION: {{ "${{ needs.resolve.outputs.version }}" }}
-          CARGO_VERSION: {{ "${{ needs.resolve.outputs.cargo_version }}" }}
-        run: uv run --locked nox -s inspect-crate-release -- "{{ cookiecutter.rust_project_name }}" "$VERSION" "rust/target/package/{{ cookiecutter.rust_project_name }}-$CARGO_VERSION.crate" "$GITHUB_OUTPUT"
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Authenticate with crates.io
-        if: steps.crate.outputs.state == 'missing'
         id: crates-auth
         uses: rust-lang/crates-io-auth-action@v1
 
-      - name: Publish the core crate
-        if: steps.crate.outputs.state == 'missing'
+      - name: Publish the reusable core crate
         env:
           CARGO_REGISTRY_TOKEN: {{ "${{ steps.crates-auth.outputs.token }}" }}
-        run: cargo publish --locked --manifest-path rust/Cargo.toml --package "{{ cookiecutter.rust_project_name }}"
+        run: uv run --locked nox -s publish-rust
 
 {% endif %}
   pypi:
-    name: Publish the tested Python artifacts to PyPI
+    name: Publish Python distributions
     needs:
-      - resolve
-      - tag
+      - bundle
 {% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
       - crates-io
 {% endif %}
@@ -236,78 +116,40 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Check out the exact release commit
-        uses: actions/checkout@v7
-        with:
-          ref: {{ "${{ needs.resolve.outputs.commit }}" }}
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v6
-
-      - name: Download the tested release bundle
+      - name: Download the release bundle
         uses: actions/download-artifact@v4
         with:
-          name: release-bundle-{{ "${{ needs.resolve.outputs.tag }}" }}
+          name: release-bundle
+          path: dist
 
-      - name: Check for conflicting PyPI files
-        env:
-          RELEASE_VERSION: {{ "${{ needs.resolve.outputs.version }}" }}
-        run: uv run --locked nox -s verify-release-index -- pypi release-artifacts.json --allow-missing
-
-      - name: Publish the tested files to PyPI
-        run: uv publish dist/* --trusted-publishing always --check-url https://pypi.org/simple/
-
-      - name: Verify the completed PyPI publication
-        env:
-          RELEASE_VERSION: {{ "${{ needs.resolve.outputs.version }}" }}
-        run: uv run --locked nox -s verify-release-index -- pypi release-artifacts.json
+      - name: Publish to PyPI with trusted publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
 
   github-release:
-    name: Create the GitHub release
-    needs: [resolve, pypi]
+    name: Create the GitHub Release
+    needs: pypi
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Check out the exact release commit
+      - name: Check out the tagged commit
         uses: actions/checkout@v7
         with:
-          ref: {{ "${{ needs.resolve.outputs.commit }}" }}
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v6
-
-      - name: Download the tested release bundle
-        uses: actions/download-artifact@v4
-        with:
-          name: release-bundle-{{ "${{ needs.resolve.outputs.tag }}" }}
-
-      - name: Extract the committed changelog section
-        run: uv run --locked nox -s extract-release-notes -- "{{ "${{ needs.resolve.outputs.version }}" }}" release-notes.md
-
-      - name: Create or verify the immutable release
-        env:
-          GH_TOKEN: {{ "${{ github.token }}" }}
-        run: uv run --locked nox -s publish-github-release -- "{{ "${{ needs.resolve.outputs.tag }}" }}" "{{ "${{ needs.resolve.outputs.commit }}" }}" "{{ "${{ needs.resolve.outputs.tag }}" }}" release-notes.md release-artifacts.json dist
-
-  backmerge:
-    name: Open the main-to-develop backmerge
-    needs: [resolve, github-release]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - name: Check out develop with full history
-        uses: actions/checkout@v7
-        with:
-          ref: develop
           fetch-depth: 0
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
-      - name: Create or verify the backmerge pull request
+      - name: Download the published artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: dist
+
+      - name: Render release notes with Commitizen
+        run: uv run --locked nox -s release-notes -- "{{ "${{ github.ref_name }}" }}" release-notes.md
+
+      - name: Create the GitHub Release
         env:
           GH_TOKEN: {{ "${{ github.token }}" }}
-        run: uv run --locked nox -s open-release-backmerge -- "{{ "${{ needs.resolve.outputs.version }}" }}" "{{ "${{ needs.resolve.outputs.commit }}" }}"
+        run: gh release create "{{ "${{ github.ref_name }}" }}" --verify-tag --title "{{ "${{ github.ref_name }}" }}" --notes-file release-notes.md dist/*

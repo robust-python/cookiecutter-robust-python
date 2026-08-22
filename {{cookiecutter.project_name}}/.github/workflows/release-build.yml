@@ -40,54 +40,54 @@ jobs:
             runner: ubuntu-latest
             python: "{{ cookiecutter.min_python_version }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --python {{ "${{ matrix.python }}" }} --out-dir dist
           - name: Linux ARM64 abi3 wheel
             runner: ubuntu-24.04-arm
             python: "{{ cookiecutter.min_python_version }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target aarch64-unknown-linux-gnu --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target aarch64-unknown-linux-gnu --python {{ "${{ matrix.python }}" }} --out-dir dist
           - name: macOS x86-64 abi3 wheel
             runner: macos-15-intel
             python: "{{ cookiecutter.min_python_version }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-apple-darwin --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-apple-darwin --python {{ "${{ matrix.python }}" }} --out-dir dist
           - name: macOS ARM64 abi3 wheel
             runner: macos-15
             python: "{{ cookiecutter.min_python_version }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target aarch64-apple-darwin --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target aarch64-apple-darwin --python {{ "${{ matrix.python }}" }} --out-dir dist
           - name: Windows x64 abi3 wheel
             runner: windows-latest
             python: "{{ cookiecutter.min_python_version }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-pc-windows-msvc --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-pc-windows-msvc --python {{ "${{ matrix.python }}" }} --out-dir dist
 {% else %}
 {% for python in cookiecutter.python_versions %}
           - name: Linux x86-64 CPython {{ python }} wheel
             runner: ubuntu-latest
             python: "{{ python }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --python {{ "${{ matrix.python }}" }} --out-dir dist
           - name: Linux ARM64 CPython {{ python }} wheel
             runner: ubuntu-24.04-arm
             python: "{{ python }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target aarch64-unknown-linux-gnu --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target aarch64-unknown-linux-gnu --python {{ "${{ matrix.python }}" }} --out-dir dist
           - name: macOS x86-64 CPython {{ python }} wheel
             runner: macos-15-intel
             python: "{{ python }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-apple-darwin --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-apple-darwin --python {{ "${{ matrix.python }}" }} --out-dir dist
           - name: macOS ARM64 CPython {{ python }} wheel
             runner: macos-15
             python: "{{ python }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target aarch64-apple-darwin --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target aarch64-apple-darwin --python {{ "${{ matrix.python }}" }} --out-dir dist
           - name: Windows x64 CPython {{ python }} wheel
             runner: windows-latest
             python: "{{ python }}"
             artifact-kind: wheel
-            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-pc-windows-msvc --interpreter python --out-dir dist
+            command: uv run --locked nox -s build-release -- --kind wheel --target x86_64-pc-windows-msvc --python {{ "${{ matrix.python }}" }} --out-dir dist
 {% endfor %}
 {% endif %}
 {% endif %}
@@ -106,6 +106,11 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
+{% if cookiecutter.add_rust_extension %}
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+{% endif %}
       - name: Build and smoke-test the release artifact
         run: {{ "${{ matrix.command }}" }}
 

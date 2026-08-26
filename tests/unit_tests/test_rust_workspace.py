@@ -276,31 +276,7 @@ def test_rust_semver_session_matches_core_publication(
     module = ast.parse((robust_demo / "noxfile.py").read_text(encoding="utf-8"))
     functions = {statement.name: statement for statement in module.body if isinstance(statement, ast.FunctionDef)}
 
-    assert {"_check_rust_semver", "check_rust_semver"}.issubset(functions) is robust_demo__publish_rust_package
-    validate_calls = {
-        node.func.id
-        for node in ast.walk(functions["validate_release"])
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-    }
-    assert ("_check_rust_semver" in validate_calls) is robust_demo__publish_rust_package
-
-
-@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
-@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
-@pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
-def test_rust_semver_session_delegates_to_release_tool(robust_demo: Path) -> None:
-    helper = _nox_function(robust_demo / "noxfile.py", "_check_rust_semver")
-    calls = _session_run_calls(helper)
-
-    assert (
-        tuple(_literal_string(argument) for argument in calls[0].args[:4]),
-        tuple(_literal_string(argument) for argument in calls[1].args[:1]),
-        "check_rust_semver.py" in ast.unparse(calls[1]),
-    ) == (
-        ("cargo", "install", "cargo-semver-checks", "--locked"),
-        ("python",),
-        True,
-    )
+    assert ("check_rust_semver" in functions) is robust_demo__publish_rust_package
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

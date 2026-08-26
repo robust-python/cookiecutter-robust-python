@@ -18,7 +18,7 @@ from cookiecutter.main import cookiecutter
 from tests.constants import REPO_FOLDER
 
 
-pytest_plugins: list[str] = ["pytester"]
+pytest_plugins: list[str] = ["pytester", "tests.plugins.release_tools"]
 
 
 @pytest.fixture(scope="session")

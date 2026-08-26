@@ -36,6 +36,12 @@ Chosen option: **Use Commitizen, Nox, and standard publishing tools with thin CI
 
 Commitizen owns the release version and generated changelog. It uses SemVer 2 source syntax so stable and prerelease versions can be written to Python and Cargo metadata without a custom translator. The `uv` version provider updates Python metadata and `uv.lock`; Maturin projects also list the Cargo workspace version as a Commitizen version file.
 
+Nox exposes the local release tasks but does not implement release policy. Each release session invokes the locked environment and delegates once to the Typer interface in `scripts.release_tools`. The release tool validates command input and external-tool output, then invokes Commitizen, Git, uv, Maturin, Cargo, and Twine directly through one subprocess boundary. Direct subprocess execution keeps the operations callable without a Nox session and gives them one typed error contract. It also means the release tool, rather than Nox, owns command output and failure translation.
+
+The release-tool modules separate metadata, Git state, artifact construction, consumer smoke tests, Rust compatibility, and publication. The focused adapter is a substantial maintenance surface: currently about 900 production lines across 14 modules. Only `scripts/release_tools` is included in the generated project's static type-checking scope; unrelated maintenance scripts retain their existing validation. The release tool must not calculate versions, reconcile registries, call forge APIs, create remote state, or manage backmerges.
+
+The complete release-tool package is rendered for pure-Python projects and for projects whose Rust core is private. Rust publication commands are not registered in those configurations, and the publication operations enforce the same policy for direct callers. Retaining dormant Rust code and configuration keeps one type-checked implementation and makes later Cruft transitions less disruptive. The cost is deliberate dead code in projects that do not publish a Rust crate.
+
 Maintainers prepare `release/<version>` from `develop` and open a pull request or merge request into `main`. Review pipelines validate metadata and build release artifacts without publication credentials. After merge, a maintainer creates an annotated `v<version>` tag at the merged `main` commit. The tag is the only production release trigger.
 
 GitHub Actions publishes with workload identity when PyPI{% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %} and crates.io{% endif %} accept the configured trusted publisher. GitLab publishes Python artifacts with workload identity only after a maintainer enables the complete runner matrix. {% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}The generated GitLab pipeline remains validation/build-only when Rust publication is enabled because it does not yet provide a supported crates.io token-exchange client. {% endif %}Bitbucket validates and builds the release, but it does not publish by default because the registries do not accept Bitbucket Pipelines as a trusted publisher. A maintainer publishes a Bitbucket-hosted project locally unless the project explicitly accepts the cost of protected registry tokens.
@@ -51,6 +57,7 @@ After publication, a maintainer opens a `main` to `develop` backmerge pull reque
 ### Consequences
 
 - Good, because local and hosted release jobs call the same Nox and Commitizen interfaces.
+- Good, because Nox remains a task catalog instead of becoming the release application.
 - Good, because the same tag trigger works on GitHub, GitLab, and Bitbucket.
 - Good, because the project removes custom version, registry, release, and backmerge state machines.
 - Good, because pull-request and merge-request jobs do not receive publication credentials.
@@ -61,6 +68,9 @@ After publication, a maintainer opens a `main` to `develop` backmerge pull reque
 - Bad, because provider-neutral Linux portability requires the large locked Zig tool in each Maturin development environment.
 - Bad, because Commitizen-generated release notes cannot include unrepresented manual edits to the committed changelog.
 - Bad, because recovery is a documented maintainer operation instead of an automatic registry reconciliation process.
+- Bad, because the project must maintain a focused but substantial release-tool adapter around the standard commands.
+- Bad, because consumer smoke tests resolve and install runtime dependencies. This checks the real consumer installation contract, but requires index/network availability when dependencies are not cached.
+- Bad, because direct subprocess execution does not reuse Nox's command-running abstraction; the release tool must maintain its own narrow process and error boundary.
 - Bad, because a tag or one registry publication can remain after a later publication failure.
 - Bad, because the simplified flow no longer creates or reconciles an artifact hash manifest.
 - Bad, because registry publication and forge artifacts still have no signed provenance or SBOM attestation.
@@ -72,6 +82,9 @@ After publication, a maintainer opens a `main` to `develop` backmerge pull reque
 The generated project must show that:
 
 - Commitizen updates the version and changelog before review;
+- each Nox release session delegates to the locally callable release tool without interpreting release state;
+- the generated type checker reports no warnings or errors for `scripts/release_tools`;
+- consumer smoke tests install dependencies and import only the configured Python package;
 - release review pipelines have no registry credentials;
 - production publication starts only from an annotated `v*` tag;
 - the tag version, Commitizen version, and built artifact version agree;

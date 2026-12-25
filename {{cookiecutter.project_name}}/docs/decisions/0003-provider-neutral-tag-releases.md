@@ -1,6 +1,6 @@
 # Provider-neutral tag releases
 
-- Status: accepted
+- Status: accepted (amended by [ADR 0004](0004-automated-multi-provider-releases-and-ci-defaults.md))
 - Date: {% now 'utc', '%Y-%m-%d' %}
 - Decision makers: project maintainers
 - Consulted: contributors
@@ -40,7 +40,7 @@ Nox exposes the local release tasks but does not implement release policy. Each 
 
 The release-tool modules separate metadata, Git state, artifact construction, consumer smoke tests, Rust compatibility, and publication. The focused adapter is a substantial maintenance surface: currently about 900 production lines across 14 modules. Only `scripts/release_tools` is included in the generated project's static type-checking scope; unrelated maintenance scripts retain their existing validation. The release tool must not calculate versions, reconcile registries, call forge APIs, create remote state, or manage backmerges.
 
-The complete release-tool package is rendered for pure-Python projects and for projects whose Rust core is private. Rust publication commands are not registered in those configurations, and the publication operations enforce the same policy for direct callers. Retaining dormant Rust code and configuration keeps one type-checked implementation and makes later Cruft transitions less disruptive. The cost is deliberate dead code in projects that do not publish a Rust crate.
+The release-tool package keeps Rust helpers isolated in `scripts/release_tools/rust.py` (removed by the post-generation hook for pure-Python projects as amended by [ADR 0004](0004-automated-multi-provider-releases-and-ci-defaults.md)); when Rust is enabled with a private core crate, Rust publication commands are not registered and publication operations enforce the same policy for direct callers.
 
 Maintainers prepare `release/<version>` from `develop` and open a pull request or merge request into `main`. Review pipelines validate metadata and build release artifacts without publication credentials. After merge, a maintainer creates an annotated `v<version>` tag at the merged `main` commit. The tag is the only production release trigger.
 

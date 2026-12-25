@@ -75,16 +75,16 @@ Put substantive behavior in a named Python, Rust, or Nox interface that a develo
 
 Do not put release decisions, parsing, registry-state handling, branching, or recovery logic in multiline workflow shell. Small runner-specific setup commands are acceptable when they do not define application behavior.
 
-Keep GitHub as the first complete publication orchestrator unless a decision explicitly changes that scope. GitLab and Bitbucket must still retain locally reproducible validation and build interfaces. Do not imply publication support that they do not have.
+Keep automated tag-triggered publication working across GitHub, GitLab, and Bitbucket: use OIDC Trusted Publishing where supported and protected, scoped deployment tokens where OIDC is unavailable. Default each provider to its free-tier hosted runners with commented opt-in blocks for paid and self-hosted runners.
 
 ### Protect repository and registry boundaries
 
 - Do not add a personal access token or GitHub App for cross-repository demo mutation.
-- Use trusted publishing and protected environments for registry writes.
+- Prefer trusted publishing and protected environments for registry writes; use protected, scoped deployment tokens only where a provider or registry does not accept OIDC.
 - Give workflow jobs the minimum required permissions.
 - Reference third-party GitHub Actions by readable version tags and keep them current with Dependabot.
-- Keep TestPyPI as the required Python publication gate for generated projects.
-- Treat the artifact manifest as integrity evidence, not as signed provenance or an SBOM.
+- Keep TestPyPI as an optional local rehearsal for generated projects (per ADR 0003 and ADR 0004), not a mandatory tag gate.
+- Treat `release-bundle/SHA256SUMS` as integrity evidence, not as signed provenance or an SBOM.
 - Do not push demo changes, tags, releases, branches, packages, or pull requests unless the user explicitly requests that external action.
 
 Local release preparation must preserve concurrent work and generated evidence on failure. Do not add broad rollback commands such as `git reset --hard`, `git clean`, or automatic branch deletion. Stage only files owned by the operation.

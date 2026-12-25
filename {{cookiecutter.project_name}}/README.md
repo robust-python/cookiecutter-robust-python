@@ -31,7 +31,7 @@ To set up `{{ cookiecutter.package_name }}` for local development:
     ```
 3.  Install pre-commit hooks:
     ```bash
-    uvx nox -s pre-commit -- install
+    uv run --locked --only-group automation nox -s pre-commit -- install
     ```
 
 This sets up a virtual environment and installs core, development, and quality check dependencies.
@@ -65,11 +65,12 @@ For detailed API documentation and CLI command references, see the **[Documentat
 
 This project uses a robust set of tools for development, testing, and quality assurance. All significant automated tasks are run via [:term:`Nox`](nox-documentation), orchestrated by the central `noxfile.py`.
 
-- **Run all checks (lint, typecheck, security):** `uvx nox -s check`
-- **Run test suite with coverage:** `uvx nox -s test`
-- **Build documentation:** `uvx nox -s docs`
-- **Build package:** `uvx nox -s build`
-- **See all available tasks:** `uvx nox -l`
+- **Run linters:** `uv run --locked --only-group automation nox -s lint`
+- **Run type checks:** `uv run --locked --only-group automation nox -s typecheck`
+- **Run test suite and combined coverage:** `uv run --locked --only-group automation nox -s test` (or `nox -s test-python coverage` for Python-only)
+- **Build documentation:** `uv run --locked --only-group automation nox -s build-docs`
+- **Build packages:** `uv run --locked --only-group automation nox -s build`
+- **See all available tasks:** `uv run --locked --only-group automation nox -l`
 
 Explore the `noxfile.py` and the project documentation for detailed information on the automated workflow.
 

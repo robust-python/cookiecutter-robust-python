@@ -85,7 +85,7 @@ def update_demo(
 
         uv("python", "pin", min_python_version)
         uv("python", "install", min_python_version)
-        cruft.update(
+        updated: bool = cruft.update(
             project_dir=demo_path,
             template_path=REPO_FOLDER,
             extra_context={
@@ -95,6 +95,10 @@ def update_demo(
                 "max_python_version": max_python_version
             },
         )
+        if not updated:
+            raise RuntimeError(
+                f"cruft.update did not complete for {demo_name} at {demo_path}; aborting before commit and push."
+            )
         uv("lock")
         git("add", ".")
         git("commit", "-m", f"chore: {last_update_commit} -> {template_commit}", "--no-verify")

@@ -132,7 +132,11 @@ def require_clean_and_up_to_date_demo_repo(demo_path: Path) -> None:
         with work_in(demo_path):
             git("fetch")
             git("fetch", "origin", f"{DEMO.main_branch}:{DEMO.main_branch}")
-            git("status", "--porcelain")
+            status_output = git("status", "--porcelain").stdout.strip()
+            if status_output:
+                raise RuntimeError(
+                    f"Demo repository at {demo_path} has uncommitted or untracked changes:\n{status_output}"
+                )
             validate_is_synced_ancestor(ancestor=DEMO.main_branch, descendent=DEMO.develop_branch)
     except Exception as e:
         typer.secho(f"Failed initial repo state check.")

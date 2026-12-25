@@ -19,8 +19,8 @@ MAX_PYTHON_SLUG: int = int(COOKIECUTTER_JSON["max_python_version"].lstrip("3."))
 PYTHON_VERSIONS: list[str] = [f"3.{VERSION_SLUG}" for VERSION_SLUG in range(MIN_PYTHON_SLUG, MAX_PYTHON_SLUG + 1)]
 DEFAULT_PYTHON_VERSION: str = PYTHON_VERSIONS[1]
 
-TYPE_CHECK_NOX_SESSIONS: list[str] = [f"typecheck-{python_version}" for python_version in PYTHON_VERSIONS]
-TESTS_NOX_SESSIONS: list[str] = [f"tests-python-{python_version}" for python_version in PYTHON_VERSIONS]
+TYPE_CHECK_NOX_SESSIONS: list[str] = [f"typecheck-python-{python_version}" for python_version in PYTHON_VERSIONS]
+TESTS_NOX_SESSIONS: list[str] = [f"test-python-{python_version}" for python_version in PYTHON_VERSIONS]
 
 IDEMPOTENT_NOX_SESSIONS: list[str] = [
     "pre-commit",
@@ -28,6 +28,7 @@ IDEMPOTENT_NOX_SESSIONS: list[str] = [
     "format-python",
     *TYPE_CHECK_NOX_SESSIONS,
     *TESTS_NOX_SESSIONS,
+    "security-python",
     "build-docs",
     "build-python",
     "build-container",
@@ -35,9 +36,8 @@ IDEMPOTENT_NOX_SESSIONS: list[str] = [
     "coverage",
 ]
 CONTEXT_DEPENDENT_NOX_SESSIONS: list[str] = [
-    "coverage",
     "publish-python",
-    "release",
+    "release-prepare",
 ]
 
 ALL_NOX_SESSIONS: list[str] = IDEMPOTENT_NOX_SESSIONS + CONTEXT_DEPENDENT_NOX_SESSIONS

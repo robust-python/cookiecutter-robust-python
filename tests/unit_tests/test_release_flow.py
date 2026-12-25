@@ -1,27 +1,28 @@
-import importlib.util
-import os
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
+from types import SimpleNamespace
 from typing import Protocol
 from typing import cast
 
-import nox
 import pytest
 import toml
-from nox.registry import get
+
+from tests.util import load_toml
+from tests.util import loaded_rendered_noxfile
 
 
-_PORTABLE_RELEASE_SESSIONS = (
-    "prepare_release",
-    "validate_release",
-    "validate_release_tag",
-    "build_release",
-    "smoke_test_release",
-    "validate_release_sdist",
-    "release_notes",
-    "publish_python",
+_PORTABLE_RELEASE_DELEGATIONS = (
+    ("release_prepare_python", "prepare-python"),
+    ("release_check", "check"),
+    ("release_check_tag", "check-tag"),
+    ("release_tag", "tag"),
+    ("release_notes", "notes"),
+    ("build_python_sdist", "build-sdist"),
+    ("build_python_wheel", "build-wheel"),
+    ("check_python_artifact", "check-artifact"),
+    ("release_bundle", "bundle"),
+    ("publish_python", "publish-python"),
 )
 
 
@@ -30,40 +31,33 @@ class _NoxSessionFunction(Protocol):
 
 
 class _RecordingNoxSession:
-    def __init__(self, posargs: list[str]) -> None:
-        self.posargs = posargs
+    def __init__(self, posargs: list[str], *, run_output: str | None = None, python: str = "3.14") -> None:
+        self.posargs: list[str] = posargs
+        self.run_output: str | None = run_output
+        self.python: str = python
+        self.virtualenv: SimpleNamespace = SimpleNamespace(location="fake-venv")
         self.calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        self.install_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        self.notifications: list[tuple[str, list[str] | None]] = []
 
-    def run(self, *arguments: object, **options: object) -> None:
+    def run(self, *arguments: object, **options: object) -> str | None:
         self.calls.append((arguments, options))
+        return self.run_output
+
+    def run_install(self, *arguments: object, **options: object) -> None:
+        self.install_calls.append((arguments, options))
+
+    def notify(self, target: str, posargs: list[str] | None = None) -> None:
+        self.notifications.append((target, posargs))
+
+    def error(self, message: str) -> None:
+        raise RuntimeError(message)
 
 
 @pytest.fixture
 def rendered_release_noxfile(robust_demo: Path) -> Iterator[ModuleType]:
-    module_name = "_rendered_noxfile_for_release_flow_tests"
-    module_path = robust_demo / "noxfile.py"
-    spec = importlib.util.spec_from_file_location(module_name, module_path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    registry = get()
-    previous_registry = registry.copy()
-    previous_venv_backend = nox.options.default_venv_backend
-    compatibility_variable = "PYO3_USE_ABI3_FORWARD_COMPATIBILITY"
-    previous_compatibility_value = os.environ.get(compatibility_variable)
-    sys.modules[module_name] = module
-    try:
-        spec.loader.exec_module(module)
+    with loaded_rendered_noxfile(robust_demo, module_prefix="_rendered_noxfile_release_flow") as module:
         yield module
-    finally:
-        _ = sys.modules.pop(module_name, None)
-        registry.clear()
-        registry.update(previous_registry)
-        nox.options.default_venv_backend = previous_venv_backend
-        if previous_compatibility_value is None:
-            _ = os.environ.pop(compatibility_variable, None)
-        else:
-            os.environ[compatibility_variable] = previous_compatibility_value
 
 
 def _session_function(module: ModuleType, name: str) -> _NoxSessionFunction:
@@ -74,14 +68,15 @@ def _session_function(module: ModuleType, name: str) -> _NoxSessionFunction:
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
-@pytest.mark.parametrize("session_name", _PORTABLE_RELEASE_SESSIONS)
-def test_release_session_delegates_to_local_cli(
+@pytest.mark.parametrize(("function_name", "cli_command"), _PORTABLE_RELEASE_DELEGATIONS)
+def test_release_session_delegates_to_locked_dev_cli(
     rendered_release_noxfile: ModuleType,
-    session_name: str,
+    function_name: str,
+    cli_command: str,
 ) -> None:
     session = _RecordingNoxSession(["--example", "value"])
 
-    _session_function(rendered_release_noxfile, session_name)(session)
+    _session_function(rendered_release_noxfile, function_name)(session)
 
     assert session.calls == [
         (
@@ -89,10 +84,13 @@ def test_release_session_delegates_to_local_cli(
                 "uv",
                 "run",
                 "--locked",
+                "--no-install-project",
+                "--only-group",
+                "dev",
                 "python",
                 "-m",
                 "scripts.release_tools",
-                session_name.replace("_", "-"),
+                cli_command,
                 "--example",
                 "value",
             ),
@@ -102,16 +100,36 @@ def test_release_session_delegates_to_local_cli(
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
+def test_release_prepare_notifies_language_sessions_with_single_resolved_version(
+    rendered_release_noxfile: ModuleType,
+    robust_demo__add_rust_extension: bool,
+) -> None:
+    session = _RecordingNoxSession(["minor"], run_output="1.2.0\n")
+
+    _session_function(rendered_release_noxfile, "release_prepare")(session)
+
+    expected_notifications = [("release-prepare-python", ["1.2.0"])]
+    if robust_demo__add_rust_extension:
+        expected_notifications.append(("release-prepare-rust", ["1.2.0"]))
+    assert session.notifications == expected_notifications
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
-@pytest.mark.parametrize("session_name", ["publish_rust", "check_rust_semver"])
+@pytest.mark.parametrize(
+    ("function_name", "cli_command"),
+    [("publish_rust", "publish-rust"), ("check_rust_semver", "check-rust-semver"), ("package_rust", "package-rust")],
+)
 def test_public_rust_release_session_delegates_to_local_cli(
     rendered_release_noxfile: ModuleType,
-    session_name: str,
+    function_name: str,
+    cli_command: str,
 ) -> None:
     session = _RecordingNoxSession([])
 
-    _session_function(rendered_release_noxfile, session_name)(session)
+    _session_function(rendered_release_noxfile, function_name)(session)
 
     assert session.calls == [
         (
@@ -119,10 +137,13 @@ def test_public_rust_release_session_delegates_to_local_cli(
                 "uv",
                 "run",
                 "--locked",
+                "--no-install-project",
+                "--only-group",
+                "dev",
                 "python",
                 "-m",
                 "scripts.release_tools",
-                session_name.replace("_", "-"),
+                cli_command,
             ),
             {"external": True},
         )
@@ -171,7 +192,96 @@ def test_commitizen_synchronizes_cargo_only_for_maturin(
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
-def test_release_tools_entrypoint_renders_for_all_project_types(robust_demo: Path) -> None:
-    package = robust_demo / "scripts" / "release_tools"
+def test_pyproject_declares_automation_dependency_group(robust_demo: Path) -> None:
+    groups = load_toml(robust_demo / "pyproject.toml")["dependency-groups"]
 
-    assert (package / "__main__.py").is_file()
+    assert (
+        any(str(dep).startswith("nox") for dep in groups["automation"]),
+        {"include-group": "automation"} in groups["dev"],
+        any(isinstance(dep, str) and dep.startswith("typer") for dep in groups["dev"]),
+    ) == (True, True, True)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
+def test_nox_aggregates_notify_every_python_version_and_coverage(
+    rendered_release_noxfile: ModuleType,
+    robust_demo__add_rust_extension: bool,
+) -> None:
+    versions = cast("list[str]", getattr(rendered_release_noxfile, "PYTHON_VERSIONS", []))
+    typecheck_session = _RecordingNoxSession([])
+    test_session = _RecordingNoxSession([])
+
+    _session_function(rendered_release_noxfile, "typecheck_all")(typecheck_session)
+    _session_function(rendered_release_noxfile, "test_all")(test_session)
+
+    expected_typecheck = [(f"typecheck-python-{v}", None) for v in versions]
+    expected_test = [(f"test-python-{v}", None) for v in versions]
+    if robust_demo__add_rust_extension:
+        expected_typecheck.append(("typecheck-rust", None))
+        expected_test.append(("test-rust", None))
+    expected_test.append(("coverage", None))
+    assert (typecheck_session.notifications, test_session.notifications) == (expected_typecheck, expected_test)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
+def test_nox_sync_session_isolates_docs_group_from_default_dev_group(
+    rendered_release_noxfile: ModuleType,
+) -> None:
+    session = _RecordingNoxSession([])
+
+    _session_function(rendered_release_noxfile, "build_docs")(session)
+
+    assert session.install_calls == [
+        (
+            ("uv", "sync", "--locked", "--active", "--no-default-groups", "--group", "docs"),
+            {"env": {"UV_PROJECT_ENVIRONMENT": "fake-venv"}},
+        )
+    ]
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
+def test_nox_build_python_supplies_host_target_for_maturin(
+    rendered_release_noxfile: ModuleType,
+    robust_demo__add_rust_extension: bool,
+) -> None:
+    session = _RecordingNoxSession([])
+
+    _session_function(rendered_release_noxfile, "build_python")(session)
+
+    assert session.notifications[0] == ("build-python-sdist", None)
+    wheel_target, wheel_args = session.notifications[1]
+    assert wheel_target == "build-python-wheel"
+    assert wheel_args is not None
+    assert ("--target" in wheel_args) is robust_demo__add_rust_extension
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+@pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
+def test_nox_release_publish_rejects_testpypi_rehearsal(rendered_release_noxfile: ModuleType) -> None:
+    session = _RecordingNoxSession(["--index", "testpypi", "dist/a.whl"])
+
+    with pytest.raises(RuntimeError, match="TestPyPI"):
+        _session_function(rendered_release_noxfile, "release_publish")(session)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+def test_nox_coverage_remaps_src_and_pins_coverage_file_env(
+    robust_demo: Path,
+    rendered_release_noxfile: ModuleType,
+    tmp_path: Path,
+) -> None:
+    coveragerc = (robust_demo / ".coveragerc").read_text(encoding="utf-8")
+    data_dir = tmp_path / "results"
+    case_dir = data_dir / "linux-x64-py314"
+    case_dir.mkdir(parents=True)
+    _ = (case_dir / "coverage.data").write_bytes(b"")
+    session = _RecordingNoxSession(["--data-dir", str(data_dir)])
+
+    _session_function(rendered_release_noxfile, "coverage")(session)
+
+    assert "*/src" in coveragerc
+    assert all("COVERAGE_FILE" in cast("dict[str, str]", options.get("env", {})) for _, options in session.calls)

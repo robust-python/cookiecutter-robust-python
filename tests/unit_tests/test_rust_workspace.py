@@ -1,17 +1,16 @@
 import ast
-import importlib.util
 import os
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Protocol
 from typing import cast
 
-import nox
 import pytest
 import toml
-from nox.registry import get
+
+from tests.util import load_toml
+from tests.util import loaded_rendered_noxfile
 
 
 class _Pyo3TestEnvironment(Protocol):
@@ -46,6 +45,7 @@ class _SessionRunResult:
 class _RecordingSession:
     def __init__(self, current_path: str) -> None:
         self.env: dict[str, str] = {"PATH": current_path}
+        self.posargs: list[str] = []
         self.calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
     def run(self, *args: object, **kwargs: object) -> str | None:
@@ -59,30 +59,8 @@ class _RecordingSession:
 
 @pytest.fixture
 def rendered_noxfile_module(robust_demo: Path) -> Iterator[ModuleType]:
-    module_name = "_rendered_noxfile_for_rust_workspace_tests"
-    module_path = robust_demo / "noxfile.py"
-    spec = importlib.util.spec_from_file_location(module_name, module_path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    registry = get()
-    previous_registry = registry.copy()
-    previous_venv_backend = nox.options.default_venv_backend
-    compatibility_variable = "PYO3_USE_ABI3_FORWARD_COMPATIBILITY"
-    previous_compatibility_value = os.environ.get(compatibility_variable)
-    sys.modules[module_name] = module
-    try:
-        spec.loader.exec_module(module)
+    with loaded_rendered_noxfile(robust_demo, module_prefix="_rendered_noxfile_rust_workspace") as module:
         yield module
-    finally:
-        _ = sys.modules.pop(module_name, None)
-        registry.clear()
-        registry.update(previous_registry)
-        nox.options.default_venv_backend = previous_venv_backend
-        if previous_compatibility_value is None:
-            _ = os.environ.pop(compatibility_variable, None)
-        else:
-            os.environ[compatibility_variable] = previous_compatibility_value
 
 
 def _nox_function(noxfile: Path, name: str) -> ast.FunctionDef:
@@ -109,12 +87,12 @@ def _literal_string(node: ast.expr) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
-def _record_tests_rust(rendered_noxfile_module: ModuleType, current_path: str) -> _RecordingSession:
-    tests_rust_object = getattr(rendered_noxfile_module, "tests_rust", None)
-    assert callable(tests_rust_object)
-    tests_rust = cast("_TestsRust", tests_rust_object)
+def _record_test_rust(rendered_noxfile_module: ModuleType, current_path: str) -> _RecordingSession:
+    test_rust_object = getattr(rendered_noxfile_module, "test_rust", None)
+    assert callable(test_rust_object)
+    test_rust = cast("_TestsRust", test_rust_object)
     session = _RecordingSession(current_path)
-    tests_rust(session)
+    test_rust(session)
     return session
 
 
@@ -309,11 +287,15 @@ def test_rust_python_binding_test_dependency_initializes_python(robust_demo: Pat
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 def test_maturin_version_supports_scoped_extension_module_configuration(robust_demo: Path) -> None:
-    pyproject = toml.load(robust_demo / "pyproject.toml")
-    dev_requirements = cast("list[str]", pyproject["dependency-groups"]["dev"])
+    pyproject = load_toml(robust_demo / "pyproject.toml")
+    dev_requirements = cast("list[object]", pyproject["dependency-groups"]["dev"])
     maturin_requirements = {
         "build-system": pyproject["build-system"]["requires"],
-        "dependency-groups.dev": [requirement for requirement in dev_requirements if requirement.startswith("maturin")],
+        "dependency-groups.dev": [
+            requirement
+            for requirement in dev_requirements
+            if isinstance(requirement, str) and requirement.startswith("maturin")
+        ],
     }
 
     assert maturin_requirements == {
@@ -324,20 +306,20 @@ def test_maturin_version_supports_scoped_extension_module_configuration(robust_d
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
-def test_tests_rust_uses_default_project_python(rendered_noxfile_module: ModuleType) -> None:
-    tests_rust_object = getattr(rendered_noxfile_module, "tests_rust", None)
+def test_test_rust_uses_default_project_python(rendered_noxfile_module: ModuleType) -> None:
+    test_rust_object = getattr(rendered_noxfile_module, "test_rust", None)
     default_python: object = getattr(rendered_noxfile_module, "DEFAULT_PYTHON_VERSION", None)
 
-    assert getattr(tests_rust_object, "python", None) == default_python
+    assert getattr(test_rust_object, "python", None) == default_python
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
-def test_tests_rust_runs_core_without_python_environment(
+def test_test_rust_runs_core_without_python_environment(
     robust_demo: Path,
     rendered_noxfile_module: ModuleType,
 ) -> None:
-    session = _record_tests_rust(rendered_noxfile_module, "existing-path")
+    session = _record_test_rust(rendered_noxfile_module, "existing-path")
 
     assert session.calls[0] == (
         (
@@ -354,8 +336,8 @@ def test_tests_rust_runs_core_without_python_environment(
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
-def test_tests_rust_resolves_python_values_from_session(rendered_noxfile_module: ModuleType) -> None:
-    session = _record_tests_rust(rendered_noxfile_module, "existing-path")
+def test_test_rust_resolves_python_values_from_session(rendered_noxfile_module: ModuleType) -> None:
+    session = _record_test_rust(rendered_noxfile_module, "existing-path")
 
     assert session.calls[1:3] == [
         (
@@ -371,12 +353,12 @@ def test_tests_rust_resolves_python_values_from_session(rendered_noxfile_module:
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
-def test_tests_rust_runs_binding_with_python_environment(
+def test_test_rust_runs_binding_with_python_environment(
     robust_demo: Path,
     rendered_noxfile_module: ModuleType,
 ) -> None:
     current_path = os.pathsep.join(("existing-first", "existing-second"))
-    session = _record_tests_rust(rendered_noxfile_module, current_path)
+    session = _record_test_rust(rendered_noxfile_module, current_path)
     binding_environment = {"PYO3_PYTHON": "python-executable"}
     if os.name == "nt":
         binding_environment["PATH"] = os.pathsep.join(("python-base-prefix", current_path))
@@ -433,12 +415,36 @@ def test_lint_rust_covers_locked_workspace_targets(robust_demo: Path) -> None:
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
-def test_tests_rust_msrv_uses_declared_toolchain(robust_demo: Path) -> None:
-    function = _nox_function(robust_demo / "noxfile.py", "tests_rust_msrv")
-    calls = _session_run_calls(function)
+def test_test_rust_msrv_uses_declared_toolchain(
+    robust_demo: Path,
+    rendered_noxfile_module: ModuleType,
+) -> None:
+    current_path = os.pathsep.join(("existing-first", "existing-second"))
+    session = _RecordingSession(current_path)
+    test_rust_msrv_object = getattr(rendered_noxfile_module, "test_rust_msrv", None)
+    rust_version_object = getattr(rendered_noxfile_module, "RUST_VERSION", None)
+    assert callable(test_rust_msrv_object)
+    assert isinstance(rust_version_object, str)
+    test_rust_msrv = cast("_TestsRust", test_rust_msrv_object)
+    binding_environment = {"PYO3_PYTHON": "python-executable"}
+    if os.name == "nt":
+        binding_environment["PATH"] = os.pathsep.join(("python-base-prefix", current_path))
 
-    assert ast.unparse(calls[-1]) == (
-        "session.run('rustup', 'run', RUST_VERSION, 'cargo', 'test', '--locked', '--all-features', '--manifest-path', RUST_MANIFEST, env=_pyo3_test_environment(python_executable, python_base_prefix, session.env.get('PATH', os.environ.get('PATH', '')), is_windows=os.name == 'nt'), external=True)"
+    test_rust_msrv(session)
+
+    assert session.calls[-1] == (
+        (
+            "rustup",
+            "run",
+            rust_version_object,
+            "cargo",
+            "test",
+            "--locked",
+            "--all-features",
+            "--manifest-path",
+            robust_demo / "rust/Cargo.toml",
+        ),
+        {"env": binding_environment, "external": True},
     )
 
 

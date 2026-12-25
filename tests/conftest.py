@@ -131,6 +131,8 @@ def robust_demo__extra_context(
     robust_demo__rust_project_name: str | None,
     robust_demo__rust_package_name: str | None,
     robust_demo__rust_version: str,
+    robust_demo__min_python_version: str | None,
+    robust_demo__max_python_version: str | None,
 ) -> dict[str, Any]:
     context: dict[str, Any] = {
         "project_name": robust_demo__name,
@@ -144,6 +146,10 @@ def robust_demo__extra_context(
         context["rust_project_name"] = robust_demo__rust_project_name
     if robust_demo__rust_package_name is not None:
         context["rust_package_name"] = robust_demo__rust_package_name
+    if robust_demo__min_python_version is not None:
+        context["min_python_version"] = robust_demo__min_python_version
+    if robust_demo__max_python_version is not None:
+        context["max_python_version"] = robust_demo__max_python_version
     return context
 
 
@@ -180,6 +186,16 @@ def robust_demo__rust_package_name(request: FixtureRequest) -> str | None:
 @pytest.fixture(scope="session")
 def robust_demo__rust_version(request: FixtureRequest) -> str:
     return getattr(request, "param", "1.83")
+
+
+@pytest.fixture(scope="session")
+def robust_demo__min_python_version(request: FixtureRequest) -> str | None:
+    return getattr(request, "param", None)
+
+
+@pytest.fixture(scope="session")
+def robust_demo__max_python_version(request: FixtureRequest) -> str | None:
+    return getattr(request, "param", None)
 
 
 @pytest.fixture(scope="session")

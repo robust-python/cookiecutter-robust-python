@@ -7,6 +7,7 @@ import pytest
 import toml
 
 from tests.constants import REPO_FOLDER
+from tests.plugins.release_tools import RenderedReleaseTools
 
 
 def _run(command: list[str], repository: Path) -> subprocess.CompletedProcess[str]:
@@ -193,3 +194,73 @@ def test_commitizen_maturin_prerelease_round_trip(robust_demo: Path, tmp_path: P
         "0.1.0-rc.1",
         True,
     )
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_write_release_notes_succeeds_on_first_and_second_untagged_releases(
+    robust_demo: Path,
+    release_tools: RenderedReleaseTools,
+    tmp_path: Path,
+) -> None:
+    repository = tmp_path / "untagged-notes-project"
+    _ = shutil.copytree(robust_demo, repository)
+    _ = _run(["uv", "lock", "--offline"], repository)
+    _ = _run(["git", "init", "--initial-branch", "main"], repository)
+    _ = _run(["git", "add", "."], repository)
+    _ = _run(["git", "commit", "-m", "chore: initialize project"], repository)
+    _ = (repository / "first.txt").write_text("first\n", encoding="utf-8")
+    _ = _run(["git", "add", "first.txt"], repository)
+    _ = _run(["git", "commit", "-m", "feat: first feature"], repository)
+    _ = _run(
+        [
+            "uv",
+            "run",
+            "--project",
+            str(REPO_FOLDER),
+            "--locked",
+            "cz",
+            "bump",
+            "0.1.0",
+            "--version-files-only",
+            "--changelog",
+            "--check-consistency",
+            "--yes",
+        ],
+        repository,
+    )
+    _ = _run(["git", "add", "pyproject.toml", "uv.lock", "CHANGELOG.md"], repository)
+    _ = _run(["git", "commit", "-m", "chore(release): v0.1.0"], repository)
+
+    first_section = release_tools.metadata.extract_changelog_section(repository / "CHANGELOG.md", "0.1.0")
+    assert "## v0.1.0 (" in first_section
+    assert "first feature" in first_section
+
+    _ = _run(["git", "tag", "--annotate", "v0.1.0", "--message", "v0.1.0"], repository)
+    _ = (repository / "second.txt").write_text("second\n", encoding="utf-8")
+    _ = _run(["git", "add", "second.txt"], repository)
+    _ = _run(["git", "commit", "-m", "fix: second bugfix"], repository)
+    _ = _run(
+        [
+            "uv",
+            "run",
+            "--project",
+            str(REPO_FOLDER),
+            "--locked",
+            "cz",
+            "bump",
+            "0.1.1",
+            "--version-files-only",
+            "--changelog",
+            "--check-consistency",
+            "--yes",
+        ],
+        repository,
+    )
+    _ = _run(["git", "add", "pyproject.toml", "uv.lock", "CHANGELOG.md"], repository)
+    _ = _run(["git", "commit", "-m", "chore(release): v0.1.1"], repository)
+
+    second_section = release_tools.metadata.extract_changelog_section(repository / "CHANGELOG.md", "0.1.1")
+    assert "## v0.1.1 (" in second_section
+    assert "second bugfix" in second_section
+    assert "## v0.1.0 (" not in second_section

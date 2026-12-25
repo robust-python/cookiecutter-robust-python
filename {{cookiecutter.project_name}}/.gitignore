@@ -39,10 +39,12 @@ build/         # Build artifacts from setuptools/build backends
 
 # Test/Coverage related
 .pytest_cache/ # Pytest cache directory
-htmlcov/       # Coverage HTML reports (default output dir)
+htmlcov/       # Coverage HTML reports (legacy output dir)
+coverage-html/ # Coverage HTML reports (combined coverage output dir)
 .coverage*     # Coverage data files (default name pattern)
 coverage.*
 tests/results/  # Directory for JUnit/Coverage XML reports (as configured in noxfile)
+.uv-cache/     # Local or CI uv cache directory
 
 # Editor/IDE specific files
 .vscode/       # VS Code settings (if not shared via devcontainer)
@@ -73,5 +75,6 @@ nohup.out
 # Prettier dependencies
 node_modules/
 
-# Release Notes
-body.md
+# Release artifacts and rendered notes
+release-bundle/
+release-notes.md

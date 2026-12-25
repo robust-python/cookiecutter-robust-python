@@ -23,7 +23,7 @@ os.environ.setdefault("PYO3_USE_ABI3_FORWARD_COMPATIBILITY", "1")
 
 PYTHON_VERSIONS: list[str] = {{cookiecutter.python_versions | replace("'", '"')}}
 MIN_PYTHON_VERSION: str = PYTHON_VERSIONS[0]
-DEFAULT_PYTHON_VERSION: str = PYTHON_VERSIONS[-1]
+DEFAULT_PYTHON_VERSION: str = MIN_PYTHON_VERSION
 
 REPO_ROOT: Path = Path(__file__).parent.resolve()
 SRC_FOLDER: Path = REPO_ROOT / "src"
@@ -81,7 +81,6 @@ def _run_release_tool(session: Session, command: str, *extra_args: str) -> None:
         "uv",
         "run",
         "--locked",
-        "--no-install-project",
         "--only-group",
         "dev",
         "python",
@@ -186,7 +185,6 @@ def doctor(session: Session) -> None:
         "uv",
         "run",
         "--locked",
-        "--no-install-project",
         "--only-group",
         "dev",
         "cz",
@@ -532,7 +530,6 @@ def release_preview(session: Session) -> None:
         "uv",
         "run",
         "--locked",
-        "--no-install-project",
         "--only-group",
         "dev",
         "cz",
@@ -550,7 +547,6 @@ def release_prepare(session: Session) -> None:
         "uv",
         "run",
         "--locked",
-        "--no-install-project",
         "--only-group",
         "dev",
         "python",

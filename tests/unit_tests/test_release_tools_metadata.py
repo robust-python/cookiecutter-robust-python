@@ -36,7 +36,6 @@ def test_resolve_next_version_queries_commitizen_for_increment_and_prerelease(
             "uv",
             "run",
             "--locked",
-            "--no-install-project",
             "--only-group",
             "dev",
             "cz",
@@ -75,7 +74,6 @@ def test_prepare_python_release_runs_exact_commitizen_command(release_tools: Ren
             "uv",
             "run",
             "--locked",
-            "--no-install-project",
             "--only-group",
             "dev",
             "cz",
@@ -132,7 +130,7 @@ def test_check_release_runs_pure_python_and_sha_validation(
     assert version == "1.2.3"
     assert runner.calls == [
         ("git", "rev-parse", "HEAD"),
-        ("uv", "run", "--locked", "--no-install-project", "--only-group", "dev", "cz", "version", "--project"),
+        ("uv", "run", "--locked", "--only-group", "dev", "cz", "version", "--project"),
         ("uv", "lock", "--check"),
     ]
 
@@ -186,9 +184,7 @@ def test_write_release_notes_extracts_single_version_section_from_changelog(
     )
 
     assert output.read_text(encoding="utf-8") == "## v1.2.3 (2026-08-25)\n\n### Feat\n\n- current change\n"
-    assert runner.calls == [
-        ("uv", "run", "--locked", "--no-install-project", "--only-group", "dev", "cz", "version", "--project")
-    ]
+    assert runner.calls == [("uv", "run", "--locked", "--only-group", "dev", "cz", "version", "--project")]
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

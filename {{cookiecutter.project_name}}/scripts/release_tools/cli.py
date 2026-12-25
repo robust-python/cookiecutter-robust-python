@@ -5,7 +5,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated
 
-import click
 import typer
 
 from .build import build_sdist
@@ -187,7 +186,7 @@ def build_wheel_command(
 @app.command("check-artifact")
 def check_artifact_command(
     artifact: Annotated[Path, typer.Argument()],
-    python_request: Annotated[str, typer.Option("--python")] = CONFIGURATION.max_python,
+    python_request: Annotated[str, typer.Option("--python")] = CONFIGURATION.min_python,
 ) -> None:
     """Install one wheel or source distribution into an isolated venv and import it."""
     check_artifact(
@@ -271,18 +270,19 @@ def publish_rust_command() -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute the release CLI and translate expected failures to exit code 2."""
     try:
-        app(args=None if argv is None else list(argv), standalone_mode=False)
+        app(args=None if argv is None else list(argv), standalone_mode=True)
     except ReleaseToolError as error:
         print(f"Release tool error: {error}", file=sys.stderr)
         return _EXPECTED_FAILURE_EXIT_CODE
-    except click.ClickException as error:
-        print(f"Release tool error: {error.format_message()}", file=sys.stderr)
-        return error.exit_code
-    except click.Abort:
-        print("Release tool aborted.", file=sys.stderr)
-        return _UNEXPECTED_EXIT_CODE
     except typer.Exit as exit_signal:
         return exit_signal.exit_code
+    except SystemExit as exit_signal:
+        if exit_signal.code is None:
+            return 0
+        if isinstance(exit_signal.code, int):
+            return exit_signal.code
+        print(f"Release tool error: {exit_signal.code}", file=sys.stderr)
+        return _UNEXPECTED_EXIT_CODE
     except Exception as error:  # noqa: BLE001
         print(f"Unexpected release tool failure: {error}", file=sys.stderr)
         return _UNEXPECTED_EXIT_CODE

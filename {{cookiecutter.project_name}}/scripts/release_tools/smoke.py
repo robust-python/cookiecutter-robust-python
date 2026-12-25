@@ -1,8 +1,12 @@
 """Isolated consumer installation and import checks for Python release artifacts."""
 
 import os
+import shutil
 import tarfile
 import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from .artifacts import distribution_artifacts
@@ -83,6 +87,30 @@ def _import_statement(configuration: ReleaseConfiguration) -> str:
     return f"import {configuration.package_name}"
 
 
+_CLEANUP_RETRY_ATTEMPTS = 5
+_CLEANUP_RETRY_DELAY_SECONDS = 0.2
+
+
+@contextmanager
+def _smoke_working_directory() -> Iterator[Path]:
+    """Create a temporary smoke-test directory and tolerate transient Windows DLL locks on cleanup."""
+    try:
+        raw_directory = tempfile.mkdtemp(prefix="release-smoke-")
+    except OSError as error:
+        raise ArtifactError(f"Could not create consumer smoke-test directory: {error}") from error
+    directory = Path(raw_directory).resolve()
+    try:
+        yield directory
+    finally:
+        for attempt in range(_CLEANUP_RETRY_ATTEMPTS):
+            try:
+                shutil.rmtree(directory)
+                break
+            except OSError:
+                if attempt + 1 < _CLEANUP_RETRY_ATTEMPTS:
+                    time.sleep(_CLEANUP_RETRY_DELAY_SECONDS)
+
+
 def check_artifact(
     runner: CommandRunner,
     configuration: ReleaseConfiguration,
@@ -95,18 +123,14 @@ def check_artifact(
         raise ArtifactError("A release artifact path is required for a consumer smoke test.")
     artifact = validated_distribution(request.artifact)
     runner.run_dev_tool("twine", "check", "--strict", artifact)
-    try:
-        with tempfile.TemporaryDirectory(prefix="release-smoke-") as temporary_directory:
-            working_root = Path(temporary_directory).resolve()
-            install_target = (
-                _build_wheel_from_sdist(runner, artifact, working_root, request.python_request)
-                if artifact.name.endswith(".tar.gz")
-                else artifact
-            )
-            environment = working_root / "environment"
-            runner.run("uv", "venv", environment, "--python", request.python_request, cwd=working_root)
-            runner.run("uv", "pip", "install", "--python", environment, install_target, cwd=working_root)
-            python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-            runner.run(python, "-c", _import_statement(configuration), cwd=working_root)
-    except OSError as error:
-        raise ArtifactError("Could not create or clean the consumer smoke-test environment.") from error
+    with _smoke_working_directory() as working_root:
+        install_target = (
+            _build_wheel_from_sdist(runner, artifact, working_root, request.python_request)
+            if artifact.name.endswith(".tar.gz")
+            else artifact
+        )
+        environment = working_root / "environment"
+        runner.run("uv", "venv", environment, "--python", request.python_request, cwd=working_root)
+        runner.run("uv", "pip", "install", "--python", environment, install_target, cwd=working_root)
+        python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        runner.run(python, "-c", _import_statement(configuration), cwd=working_root)

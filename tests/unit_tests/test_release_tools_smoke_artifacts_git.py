@@ -134,7 +134,6 @@ def test_check_artifact_for_wheel_runs_outside_checkout(
             "uv",
             "run",
             "--locked",
-            "--no-install-project",
             "--only-group",
             "dev",
             "twine",

@@ -24,7 +24,7 @@ def _require_single_file(directory: Path, *, expected_suffix: str, label: str) -
         resolved = directory.resolve()
         if not resolved.is_dir():
             raise ArtifactError(f"Expected {label} directory {resolved} does not exist.")
-        entries = sorted(resolved.iterdir())
+        entries = sorted(entry for entry in resolved.iterdir() if entry.name != ".gitignore")
     except (OSError, RuntimeError) as error:
         raise ArtifactError(f"Could not inspect {label} directory {directory}.") from error
     if len(entries) != 1 or not entries[0].is_file() or not entries[0].name.endswith(expected_suffix):
@@ -40,7 +40,7 @@ def _collect_expected_wheels(wheels_directory: Path, expected_cases: tuple[str, 
         resolved = wheels_directory.resolve()
         if not resolved.is_dir():
             raise ArtifactError(f"Expected wheels directory {resolved} does not exist.")
-        actual_entries = sorted(resolved.iterdir())
+        actual_entries = sorted(entry for entry in resolved.iterdir() if entry.name != ".gitignore")
     except (OSError, RuntimeError) as error:
         raise ArtifactError(f"Could not inspect wheels directory {wheels_directory}.") from error
 

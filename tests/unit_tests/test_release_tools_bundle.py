@@ -51,6 +51,8 @@ def test_assemble_bundle_copies_exact_files_and_writes_sha256sums(
         sdist_name=sdist_name,
         wheels={"linux-x64-abi3": wheel_name},
     )
+    _ = (sdist_dir / ".gitignore").write_text("*\n", encoding="utf-8")
+    _ = (wheels_dir / "linux-x64-abi3" / ".gitignore").write_text("*\n", encoding="utf-8")
     runner = RecordingRunner(["deadbeef", project_version])
     request = release_tools.model.BundleRequest(
         sdist_directory=sdist_dir,
@@ -78,10 +80,7 @@ def test_assemble_bundle_copies_exact_files_and_writes_sha256sums(
         b"sdist-bytes",
         "\n".join(expected_lines) + "\n",
     )
-    assert any(
-        call[:8] == ("uv", "run", "--locked", "--no-install-project", "--only-group", "dev", "twine", "check")
-        for call in runner.calls
-    )
+    assert any(call[:7] == ("uv", "run", "--locked", "--only-group", "dev", "twine", "check") for call in runner.calls)
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -151,6 +150,8 @@ def test_assemble_bundle_rejects_mismatched_distribution_identity(
         sdist_name=sdist_name,
         wheels={"linux-x64-abi3": wheel_name},
     )
+    _ = (sdist_dir / ".gitignore").write_text("*\n", encoding="utf-8")
+    _ = (wheels_dir / "linux-x64-abi3" / ".gitignore").write_text("*\n", encoding="utf-8")
     request = release_tools.model.BundleRequest(
         sdist_directory=sdist_dir,
         wheels_directory=wheels_dir,

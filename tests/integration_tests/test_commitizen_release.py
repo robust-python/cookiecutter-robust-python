@@ -264,3 +264,30 @@ def test_write_release_notes_succeeds_on_first_and_second_untagged_releases(
     assert "## v0.1.1 (" in second_section
     assert "second bugfix" in second_section
     assert "## v0.1.0 (" not in second_section
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_rendered_nox_release_cli_runs_end_to_end_without_mocks(robust_demo: Path, tmp_path: Path) -> None:
+    repository = tmp_path / "real-nox-release-project"
+    _ = shutil.copytree(robust_demo, repository)
+    _ = _run(["uv", "lock", "--offline"], repository)
+    _ = _run(["git", "init", "--initial-branch", "main"], repository)
+    _ = _run(["git", "add", "."], repository)
+    _ = _run(["git", "commit", "-m", "chore: initialize project"], repository)
+    _ = (repository / "feature.txt").write_text("feature\n", encoding="utf-8")
+    _ = _run(["git", "add", "feature.txt"], repository)
+    _ = _run(["git", "commit", "-m", "feat: add feature"], repository)
+
+    nox_prefix = ["uv", "run", "--locked", "--only-group", "automation", "nox"]
+    _ = _run([*nox_prefix, "-s", "release-prepare", "--", "0.1.0"], repository)
+    _ = _run([*nox_prefix, "-s", "release-check"], repository)
+    _ = _run([*nox_prefix, "-s", "release-notes"], repository)
+    notes_text = (repository / "release-notes.md").read_text(encoding="utf-8")
+    _ = _run(["git", "add", "pyproject.toml", "uv.lock", "CHANGELOG.md"], repository)
+    _ = _run(["git", "commit", "-m", "chore(release): v0.1.0"], repository)
+    _ = _run([*nox_prefix, "-s", "release-tag"], repository)
+    _ = _run([*nox_prefix, "-s", "release-check-tag", "--", "v0.1.0", "--main-ref", "main"], repository)
+
+    assert "## v0.1.0 (" in notes_text
+    assert "add feature" in notes_text

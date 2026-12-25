@@ -58,7 +58,6 @@ def test_publish_python_uses_only_explicit_artifacts_for_pypi(
             "uv",
             "run",
             "--locked",
-            "--no-install-project",
             "--only-group",
             "dev",
             "twine",

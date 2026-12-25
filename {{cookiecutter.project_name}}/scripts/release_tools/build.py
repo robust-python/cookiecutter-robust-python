@@ -153,12 +153,7 @@ def build_wheel(
     """Build and consumer-test one release wheel."""
     request.validate_for_project(has_rust_extension=configuration.has_rust_extension)
     output_directory = _prepare_empty_output_dir(request.output_directory)
-    default_build_python = (
-        configuration.min_python
-        if configuration.has_rust_extension and configuration.rust_python_abi == "abi3"
-        else configuration.max_python
-    )
-    build_python = request.python_request or default_build_python
+    build_python = request.python_request or configuration.min_python
     python_executable = resolve_python(runner, build_python)
     if configuration.has_rust_extension:
         _build_maturin_wheel(runner, request, output_directory, python_executable)

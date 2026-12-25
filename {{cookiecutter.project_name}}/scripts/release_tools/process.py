@@ -61,12 +61,11 @@ class CommandRunner:
         capture_output: bool = False,
         cwd: Path | None = None,
     ) -> str | None:
-        """Run one locked dev-group tool without building or installing the workspace project."""
+        """Run one locked dev-group tool without installing the workspace project."""
         return self.run(
             "uv",
             "run",
             "--locked",
-            "--no-install-project",
             "--only-group",
             "dev",
             tool,
@@ -86,7 +85,6 @@ class CommandRunner:
             "uv",
             "run",
             "--locked",
-            "--no-install-project",
             "--only-group",
             "dev",
             tool,

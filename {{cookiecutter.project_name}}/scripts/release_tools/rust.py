@@ -103,8 +103,11 @@ def package_rust(runner: CommandRunner, configuration: ReleaseConfiguration) -> 
 
 def _fetch_crates_io_payload(crate_name: str, user_agent: str) -> object | None:
     """Fetch crates.io metadata JSON, returning None only on HTTP 404."""
-    url = f"https://crates.io/api/v1/crates/{urllib.parse.quote(crate_name, safe='')}"
-    request = urllib.request.Request(url, headers={"User-Agent": user_agent})  # noqa: S310
+    quoted_crate = urllib.parse.quote(crate_name, safe="")
+    request = urllib.request.Request(
+        f"https://crates.io/api/v1/crates/{quoted_crate}",
+        headers={"User-Agent": user_agent},
+    )
     try:
         response_context = cast(
             "_UrlResponse",

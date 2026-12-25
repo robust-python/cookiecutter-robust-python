@@ -22,57 +22,52 @@ __pycache__
 *.pyd
 *.so
 *.o
-*.pyo # Older optimization files
+*.pyo
 
 # Virtual environments
 .venv
 venv
 env
-__pypackages__ # If using PEP 582 default (uv does standard venv by default)
-.nox           # Nox environments
-# Other env dirs like virtualenvwrapper workdirs if applicable
+__pypackages__
+.nox
 
 # Build outputs
-dist/          # Package distributions (sdist, wheel)
-build/         # Build artifacts from setuptools/build backends
-.hypothesis/   # Hypothesis testing cache
+dist/
+build/
+.hypothesis/
 
-# Test/Coverage related
-.pytest_cache/ # Pytest cache directory
-htmlcov/       # Coverage HTML reports (legacy output dir)
-coverage-html/ # Coverage HTML reports (combined coverage output dir)
-.coverage*     # Coverage data files (default name pattern)
+# Test and coverage outputs
+.pytest_cache/
+htmlcov/
+coverage-html/
+.coverage*
 coverage.*
-tests/results/  # Directory for JUnit/Coverage XML reports (as configured in noxfile)
-.uv-cache/     # Local or CI uv cache directory
+tests/results/
+.uv-cache/
 
-# Editor/IDE specific files
-.vscode/       # VS Code settings (if not shared via devcontainer)
-.idea/         # JetBrains IDE files
-*.swp          # Vim swap files
+# Editor and IDE directories
+.vscode/
+.idea/
+*.swp
 
 # OS specific
-.DS_Store      # macOS files
-Thumbs.db      # Windows thumbnail cache
+.DS_Store
+Thumbs.db
 
-# MyPy cache (if used standalone or by IDE)
+# Type checker and linter caches
 .mypy_cache/
-
-# Pyright/Basedpyright cache
 .pyright/
 .basedpyright/
-
-# Ruff cache
 .ruff_cache/
 
-# Bandit cache/baselines (if used standalone)
+# Security baselines
 .bandit_baseline
 
-# Development logs/outputs
+# Development logs
 debug.log
 nohup.out
 
-# Prettier dependencies
+# Node dependencies
 node_modules/
 
 # Release artifacts and rendered notes

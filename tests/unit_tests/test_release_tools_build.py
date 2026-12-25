@@ -1,6 +1,5 @@
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
 
 import pytest
 
@@ -8,11 +7,6 @@ from tests.plugins.release_tools import ArtifactBuildingRunner
 from tests.plugins.release_tools import RecordingRunner
 from tests.plugins.release_tools import RenderedReleaseTools
 from tests.plugins.release_tools import SymlinkLoopPath
-
-
-class _ArtifactCheckRequest(Protocol):
-    artifact: Path
-    python_request: str
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -85,7 +79,6 @@ def test__build_maturin_wheel_plans_supported_target(
             "uv",
             "run",
             "--locked",
-            "--no-install-project",
             "--only-group",
             "dev",
             "maturin",
@@ -107,25 +100,20 @@ def test__build_maturin_wheel_plans_supported_target(
 def test_build_sdist_pure_python_builds_and_smoke_tests_on_min_python(
     release_tools: RenderedReleaseTools,
     release_configuration_factory: Callable[..., object],
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     output = tmp_path / "dist" / "sdist"
     runner = ArtifactBuildingRunner()
-    checked: list[tuple[Path, str]] = []
 
-    def record_check(_runner: object, _config: object, request: _ArtifactCheckRequest) -> None:
-        checked.append((request.artifact, request.python_request))
-
-    monkeypatch.setattr(release_tools.build, "check_artifact", record_check)
     sdist = release_tools.build.build_sdist(
         runner,
         release_configuration_factory(tmp_path, min_python="3.11", max_python="3.14"),
         release_tools.model.SdistBuildRequest(output_directory=output),
     )
 
-    assert (sdist.name, checked) == ("example-1.2.3.tar.gz", [(sdist, "3.11")])
-    assert runner.calls == [("uv", "build", "--sdist", "--out-dir", output.resolve())]
+    smoke_venvs = [call[4] for call in runner.calls if call[:2] == ("uv", "venv")]
+    assert (sdist.name, smoke_venvs) == ("example-1.2.3.tar.gz", ["3.11"])
+    assert runner.calls[0] == ("uv", "build", "--sdist", "--out-dir", output.resolve())
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -133,12 +121,10 @@ def test_build_sdist_pure_python_builds_and_smoke_tests_on_min_python(
 def test_build_sdist_maturin_invokes_locked_maturin(
     release_tools: RenderedReleaseTools,
     release_configuration_factory: Callable[..., object],
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     output = tmp_path / "dist" / "sdist"
     runner = ArtifactBuildingRunner()
-    monkeypatch.setattr(release_tools.build, "check_artifact", lambda *_args: None)
 
     sdist = release_tools.build.build_sdist(
         runner,
@@ -147,20 +133,17 @@ def test_build_sdist_maturin_invokes_locked_maturin(
     )
 
     assert sdist.name == "example-1.2.3.tar.gz"
-    assert runner.calls == [
-        (
-            "uv",
-            "run",
-            "--locked",
-            "--no-install-project",
-            "--only-group",
-            "dev",
-            "maturin",
-            "sdist",
-            "--out",
-            output.resolve(),
-        )
-    ]
+    assert runner.calls[0] == (
+        "uv",
+        "run",
+        "--locked",
+        "--only-group",
+        "dev",
+        "maturin",
+        "sdist",
+        "--out",
+        output.resolve(),
+    )
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -177,7 +160,6 @@ def test_build_sdist_maturin_invokes_locked_maturin(
 def test_build_wheel_runs_expected_smoke_interpreters(
     release_tools: RenderedReleaseTools,
     release_configuration_factory: Callable[..., object],
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     min_python: str,
     max_python: str,
@@ -190,12 +172,6 @@ def test_build_wheel_runs_expected_smoke_interpreters(
         wheel_abi="abi3" if rust_python_abi == "abi3" else "cp312",
         wheel_python_tag="cp310" if rust_python_abi == "abi3" else "cp312",
     )
-    smoked_pythons: list[str] = []
-
-    def record_check(_runner: object, _config: object, request: _ArtifactCheckRequest) -> None:
-        smoked_pythons.append(request.python_request)
-
-    monkeypatch.setattr(release_tools.build, "check_artifact", record_check)
     config = release_configuration_factory(
         tmp_path,
         min_python=min_python,
@@ -211,6 +187,7 @@ def test_build_wheel_runs_expected_smoke_interpreters(
 
     _ = release_tools.build.build_wheel(runner, config, request)
 
+    smoked_pythons = [call[4] for call in runner.calls if call[:2] == ("uv", "venv")]
     assert smoked_pythons == expected_smoke
 
 

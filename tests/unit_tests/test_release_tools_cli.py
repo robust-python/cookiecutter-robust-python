@@ -49,17 +49,26 @@ def test_main_routes_typed_build_wheel_request(
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize(
-    "arguments",
+    ("arguments", "expected_code"),
     [
-        ["build-wheel", "--target", "riscv64-unknown-linux-gnu"],
-        ["publish-python", "--index", "unknown", "a.whl"],
+        (["--help"], 0),
+        (["build-wheel", "--target", "riscv64-unknown-linux-gnu"], 2),
+        (["publish-python", "--index", "unknown", "a.whl"], 2),
     ],
 )
-def test_main_returns_exit_code_2_for_invalid_arguments(
+def test_main_returns_expected_exit_codes_without_click_import(
     release_tools: RenderedReleaseTools,
     arguments: list[str],
+    expected_code: int,
 ) -> None:
-    assert release_tools.cli.main(arguments) == 2
+    assert release_tools.cli.main(arguments) == expected_code
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+def test_release_tools_cli_does_not_import_click_directly(robust_demo: Path) -> None:
+    cli_source = (robust_demo / "scripts" / "release_tools" / "cli.py").read_text(encoding="utf-8")
+
+    assert "import click" not in cli_source
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

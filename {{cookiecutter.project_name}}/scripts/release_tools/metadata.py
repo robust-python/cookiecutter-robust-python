@@ -49,7 +49,7 @@ def resolve_next_version(
     if prerelease is not None:
         bump_arguments.extend(("--prerelease", prerelease))
 
-    resolved = runner.require_dev_tool_output("cz", "bump", "--get-next", *bump_arguments)
+    resolved = runner.require_dev_tool_output("cz", "bump", "--get-next", "--yes", *bump_arguments)
     candidate = resolved.splitlines()[-1].strip().removeprefix("v")
     if not is_valid_release_version(candidate):
         raise ReleaseMetadataError(f"Commitizen returned unsupported next version {candidate!r}.")

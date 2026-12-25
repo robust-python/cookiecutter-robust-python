@@ -280,7 +280,8 @@ def test_rendered_nox_release_cli_runs_end_to_end_without_mocks(robust_demo: Pat
     _ = _run(["git", "commit", "-m", "feat: add feature"], repository)
 
     nox_prefix = ["uv", "run", "--locked", "--only-group", "automation", "nox"]
-    _ = _run([*nox_prefix, "-s", "release-prepare", "--", "0.1.0"], repository)
+    _ = _run([*nox_prefix, "-s", "release-preview"], repository)
+    _ = _run([*nox_prefix, "-s", "release-prepare"], repository)
     _ = _run([*nox_prefix, "-s", "release-check"], repository)
     _ = _run([*nox_prefix, "-s", "release-notes"], repository)
     notes_text = (repository / "release-notes.md").read_text(encoding="utf-8")

@@ -535,6 +535,7 @@ def release_preview(session: Session) -> None:
         "cz",
         "bump",
         "--dry-run",
+        "--yes",
         *session.posargs,
         external=True,
     )

@@ -41,6 +41,7 @@ def test_resolve_next_version_queries_commitizen_for_increment_and_prerelease(
             "cz",
             "bump",
             "--get-next",
+            "--yes",
             "--increment",
             "MINOR",
             "--prerelease",

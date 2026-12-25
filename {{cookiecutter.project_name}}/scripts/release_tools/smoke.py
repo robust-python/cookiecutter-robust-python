@@ -5,7 +5,7 @@ import shutil
 import tarfile
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -92,7 +92,7 @@ _CLEANUP_RETRY_DELAY_SECONDS = 0.2
 
 
 @contextmanager
-def _smoke_working_directory() -> Iterator[Path]:
+def _smoke_working_directory() -> Generator[Path, None, None]:
     """Create a temporary smoke-test directory and tolerate transient Windows DLL locks on cleanup."""
     try:
         raw_directory = tempfile.mkdtemp(prefix="release-smoke-")

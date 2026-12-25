@@ -38,11 +38,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Check Rust formatting
         run: uv run --locked --only-group automation nox -s format-rust -- --check

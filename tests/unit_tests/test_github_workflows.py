@@ -132,6 +132,7 @@ def test_release_publish_orders_tag_validation_build_publication_and_release_pag
     assert "workflow_dispatch" in check_triggers
     assert "!cancelled()" in jobs["release-page"]["if"]
     assert "--prerelease" in jobs["release-page"]["steps"][-1]["run"]
+    assert "release-bundle/SHA256SUMS" in jobs["release-page"]["steps"][-1]["run"]
     assert set(jobs).isdisjoint({"publish-testpypi", "check-testpypi-sdist", "check-testpypi-wheel"})
 
 
@@ -292,11 +293,19 @@ def test_generated_workflow_actions_use_version_references_and_named_runners(
         if isinstance(job.get("runs-on"), str) and not job["runs-on"].startswith("${{")
     }
 
+    setup_uv_steps = [
+        step
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if str(step.get("uses", "")).startswith("astral-sh/setup-uv@")
+    ]
+
     assert (
         bool(references),
         all(_VERSIONED_ACTION_REFERENCE.fullmatch(reference) for reference in references),
         static_runners <= _SUPPORTED_GITHUB_RUNNERS,
-    ) == (True, True, True)
+        all(step.get("with", {}).get("enable-cache") is True for step in setup_uv_steps),
+    ) == (True, True, True, True)
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

@@ -31,11 +31,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Validate release metadata and locks
         run: uv run --locked --only-group automation nox -s release-check -- --expected-sha "{{ "${{ github.sha }}" }}"
@@ -68,11 +70,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Render release notes
         run: uv run --locked --only-group automation nox -s release-notes -- "{{ "${{ github.ref_name }}" }}" release-notes.md
@@ -106,11 +110,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Check public Rust SemVer compatibility
         run: uv run --locked --only-group automation nox -s check-rust-semver
@@ -139,11 +145,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Download verified release bundle
         uses: actions/download-artifact@v4
@@ -179,11 +187,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Authenticate with crates.io
         id: crates-auth
@@ -235,4 +245,4 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: {{ "${{ github.token }}" }}
-        run: gh release create "{{ "${{ github.ref_name }}" }}" {{ "${{ contains(github.ref_name, '-rc.') && '--prerelease' || '' }}" }} --verify-tag --title "{{ "${{ github.ref_name }}" }}" --notes-file release-notes.md release-bundle/python/*
+        run: gh release create "{{ "${{ github.ref_name }}" }}" {{ "${{ contains(github.ref_name, '-rc.') && '--prerelease' || '' }}" }} --verify-tag --title "{{ "${{ github.ref_name }}" }}" --notes-file release-notes.md release-bundle/python/* release-bundle/SHA256SUMS

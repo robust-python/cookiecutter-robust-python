@@ -59,10 +59,10 @@ build-python-wheel:
   script:
     - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
     - git checkout --detach "$RELEASE_SHA"
-    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}" --python "{{ cookiecutter.max_python_version }}"
+    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}" --python "{{ cookiecutter.min_python_version }}"
   artifacts:
     paths:
-      - dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}/*.whl
+      - dist/wheels/python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}/*.whl
     expire_in: 14 days
 {%- else %}
 
@@ -276,7 +276,7 @@ release-bundle:
     - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
     - git checkout --detach "$RELEASE_SHA"
 {%- if not cookiecutter.add_rust_extension %}
-    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$RELEASE_SHA" --expected-case python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
+    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$RELEASE_SHA" --expected-case python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}
 {%- elif cookiecutter.rust_python_abi == 'abi3' %}
     - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$RELEASE_SHA" --expected-case linux-x64-abi3 --expected-case linux-arm64-abi3 --expected-case windows-x64-abi3
 {%- else %}

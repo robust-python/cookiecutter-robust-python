@@ -53,11 +53,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up automation Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Install target Python
         run: uv python install "{{ "${{ matrix.python }}" }}"
@@ -84,11 +86,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Download per-case test reports
         uses: actions/download-artifact@v4

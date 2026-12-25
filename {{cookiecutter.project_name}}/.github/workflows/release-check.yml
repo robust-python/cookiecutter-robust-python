@@ -35,11 +35,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Validate release metadata and locks
         run: uv run --locked --only-group automation nox -s release-check -- --expected-sha "{{ "${{ github.event.pull_request.head.sha || github.sha }}" }}"
@@ -69,11 +71,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Render release notes
         run: uv run --locked --only-group automation nox -s release-notes
@@ -109,11 +113,13 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.max_python_version }}"
+          python-version: "{{ cookiecutter.min_python_version }}"
 
       - name: Check public Rust SemVer compatibility
         run: uv run --locked --only-group automation nox -s check-rust-semver

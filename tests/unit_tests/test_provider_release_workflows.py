@@ -92,12 +92,18 @@ def test_gitlab_uses_modular_includes_and_automates_tag_publication_without_bypa
         "publish-rust" in publish,
         publish["release-page"]["image"],
         publish["release-page"]["release"]["description"],
+        "assets" in publish["release-page"]["release"],
+        "release-page-rc" in publish,
+        "assets" not in publish["release-page-rc"]["release"],
     ) == (
         {"PYPI_ID_TOKEN": {"aud": "pypi"}},
         True,
         robust_demo__add_rust_extension and robust_demo__publish_rust_package,
         "registry.gitlab.com/gitlab-org/cli:latest",
         "./release-notes.md",
+        True,
+        True,
+        True,
     )
 
 
@@ -123,13 +129,14 @@ def test_gitlab_defaults_to_free_tier_runners_and_keeps_macos_commented(robust_d
     assert (
         runners[".linux-x64"]["image"].endswith("-bookworm"),
         runners[".linux-arm64"]["image"].endswith("-bookworm"),
+        ".uv-cache-windows-x64" in runners[".windows-x64"]["extends"],
         "$env:TEMP" in windows_setup,
         "Invoke-RestMethod" in windows_setup,
         "export " not in windows_setup,
         "${PYTHON_VERSION//.}" not in test_python_raw,
         "${PYTHON_VERSION//.}" not in release_build_raw,
         release_publish["publish-python"]["resource_group"] != release_publish["publish-rust"]["resource_group"],
-    ) == (True, True, True, True, True, True, True, True)
+    ) == (True, True, True, True, True, True, True, True, True)
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

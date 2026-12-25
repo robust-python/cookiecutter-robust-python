@@ -5,66 +5,107 @@ name: Test Python Code
 
 on:
   pull_request:
-    paths:
-      - "src/**/*.py"
-      - "tests/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - ".coveragerc"
-      - ".github/workflows/test-python.yml"
   push:
     branches:
       - main
-      - master
-    paths:
-      - "src/**/*.py"
-      - "tests/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - ".coveragerc"
-      - ".github/workflows/test-python.yml"
-
+      - develop
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-python-{{ "${{ github.event.pull_request.number || github.ref }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
 
 jobs:
   test-python:
-    name: Run Python Tests on {{"${{ matrix.os }}/${{ matrix.python }}"}}
-    runs-on: {{"${{ matrix.os }}"}}
+    name: Test {{ "${{ matrix.case }}" }}
+    runs-on: {{ "${{ matrix.runner }}" }}
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - { python: "3.10", os: "ubuntu-latest" }
-          - { python: "3.11", os: "ubuntu-latest" }
-          - { python: "3.12", os: "ubuntu-latest" }
-          - { python: "3.13", os: "ubuntu-latest" }
-          - { python: "3.14", os: "ubuntu-latest" }
-          - { python: "3.14", os: "macos-latest" }
-          - { python: "3.14", os: "windows-latest" }
+{%- for version in cookiecutter.python_versions %}
+          - case: linux-x64-py{{ version.replace('.', '') }}
+            runner: ubuntu-24.04
+            python: "{{ version }}"
+{%- endfor %}
+          - case: macos-arm64-py{{ cookiecutter.max_python_version.replace('.', '') }}
+            runner: macos-15
+            python: "{{ cookiecutter.max_python_version }}"
+          - case: windows-x64-py{{ cookiecutter.max_python_version.replace('.', '') }}
+            runner: windows-2022
+            python: "{{ cookiecutter.max_python_version }}"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+{%- if cookiecutter.add_rust_extension %}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust/"
+{%- endif %}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up automation Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Install target Python
+        run: uv python install "{{ "${{ matrix.python }}" }}"
+
+      - name: Run Python test suite
+        run: uv run --locked --only-group automation nox -s "test-python-{{ "${{ matrix.python }}" }}" -- --report-dir "tests/results/python/{{ "${{ matrix.case }}" }}"
+
+      - name: Upload test and coverage data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-python-{{ "${{ matrix.case }}" }}
+          path: tests/results/python/{{ "${{ matrix.case }}" }}/
+          retention-days: 7
+          if-no-files-found: warn
+
+  coverage:
+    name: Combine and Enforce Python Coverage
+    needs: test-python
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Install uv
+      - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: {{"${{ matrix.python }}"}}
+          python-version: "{{ cookiecutter.max_python_version }}"
 
-      - name: Run test suite
-        run: uvx nox -s {{"tests-python-${{ matrix.python }}"}}
+      - name: Download per-case test reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tests-python-*
+          path: tests/results/python
 
-      - name: Upload test reports
+      - name: Combine and verify coverage
+        run: uv run --locked --only-group automation nox -s coverage -- --data-dir tests/results/python
+
+      - name: Upload combined coverage report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: {{"test-results-${{ matrix.os }}-py${{ matrix.python }}"}}
-          path: tests/results/*.xml
-          retention-days: 5
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v4
-        with:
-          name: {{"coverage-report-${{ matrix.os }}-py${{ matrix.python }}"}}
-          path: coverage.xml
-          retention-days: 5
+          name: coverage-report
+          path: |
+            coverage.xml
+            coverage-html/
+          retention-days: 7
+          if-no-files-found: warn

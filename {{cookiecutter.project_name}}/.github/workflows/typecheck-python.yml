@@ -5,49 +5,54 @@ name: Type Check Python Code
 
 on:
   pull_request:
-    paths:
-      - "src/**/*.py"
-      - "tests/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - "pyrightconfig.json"
-      - ".github/workflows/typecheck-python.yml"
-      - "**/*.pyi" # Include explicit type stub files
   push:
     branches:
       - main
-      - master
-    paths:
-      - "src/**/*.py"
-      - "tests/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - "pyrightconfig.json"
-      - ".github/workflows/typecheck-python.yml"
-      - "**/*.pyi"
-
+      - develop
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: typecheck-python-{{ "${{ github.event.pull_request.number || github.ref }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
 
 jobs:
   typecheck-python:
-    name: Run Python Type Checks on {{"${{ matrix.os }}/${{ matrix.python-version }}"}}
-    runs-on: {{"${{ matrix.os }}"}}
+    name: Typecheck Python {{ "${{ matrix.python }}" }}
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-        os: [ubuntu-latest]
-
+        python:
+{%- for version in cookiecutter.python_versions %}
+          - "{{ version }}"
+{%- endfor %}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+{%- if cookiecutter.add_rust_extension %}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust/"
+{%- endif %}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
-      - name: Set up Python
+      - name: Set up automation Python
         uses: actions/setup-python@v5
         with:
-          python-version: {{"${{ matrix.python-version }}"}}
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Install target Python
+        run: uv python install "{{ "${{ matrix.python }}" }}"
 
       - name: Run Python type checking
-        run: uvx nox -s {{"typecheck-${{ matrix.python-version }}"}}
+        run: uv run --locked --only-group automation nox -s "typecheck-python-{{ "${{ matrix.python }}" }}"

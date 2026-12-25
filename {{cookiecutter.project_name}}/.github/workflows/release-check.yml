@@ -1,46 +1,120 @@
+# .github/workflows/release-check.yml
+# Read-only release and hotfix pull-request validation.
+
 name: Release Check
 
 on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-check-{{ "${{ github.event.pull_request.number }}" }}
+  group: release-check-{{ "${{ github.event.pull_request.number || github.ref_name }}" }}
   cancel-in-progress: true
 
 jobs:
-  validate:
-    if: startsWith(github.head_ref, 'release/')
-    name: Validate release metadata
-    runs-on: ubuntu-latest
+  release-check:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')
+    name: Validate Release Metadata
+    runs-on: ubuntu-24.04
     steps:
-      - name: Check out the release branch
+      - name: Check out the release commit
         uses: actions/checkout@v7
         with:
+          ref: {{ "${{ github.event.pull_request.head.sha || github.sha }}" }}
+          fetch-depth: 0
+{%- if cookiecutter.add_rust_extension %}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+{%- endif %}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Validate release metadata and locks
+        run: uv run --locked --only-group automation nox -s release-check -- --expected-sha "{{ "${{ github.event.pull_request.head.sha || github.sha }}" }}"
+
+  build:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')
+    name: Build and Smoke-Test Release Artifacts
+    needs: release-check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: {{ "${{ github.event.pull_request.head.sha || github.sha }}" }}
+      artifact-prefix: review
+
+  release-notes:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')
+    name: Render Release Notes
+    needs: release-check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@v7
+        with:
+          ref: {{ "${{ github.event.pull_request.head.sha || github.sha }}" }}
           fetch-depth: 0
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
-{% if cookiecutter.add_rust_extension %}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Render release notes
+        run: uv run --locked --only-group automation nox -s release-notes
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 14
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+
+  check-rust-semver:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')
+    name: Check Public Rust API Compatibility
+    needs: release-check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@v7
+        with:
+          ref: {{ "${{ github.event.pull_request.head.sha || github.sha }}" }}
+          fetch-depth: 0
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-{% endif %}
-      - name: Validate the release
-        run: uv run --locked nox -s validate-release
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust/"
 
-  build:
-    if: startsWith(github.head_ref, 'release/')
-    name: Build and smoke-test release artifacts
-    needs: validate
-    permissions:
-      contents: read
-    uses: ./.github/workflows/release-build.yml
-    with:
-      ref: {{ "${{ github.event.pull_request.head.sha }}" }}
-      artifact-prefix: release-check
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Check public Rust SemVer compatibility
+        run: uv run --locked --only-group automation nox -s check-rust-semver
+{%- endif %}

@@ -1,0 +1,81 @@
+# .gitlab/ci/test-python.yml
+
+test-python-linux:
+  stage: check
+  extends:
+{%- if cookiecutter.add_rust_extension %}
+    - .linux-x64-rust
+{%- else %}
+    - .linux-x64
+{%- endif %}
+    - .development-rules
+  parallel:
+    matrix:
+      - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+  script:
+    - uv python install "$PYTHON_VERSION"
+    - CASE_ID="linux-x64-py$(printf '%s' "$PYTHON_VERSION" | tr -d '.')"
+    - uv run --locked --only-group automation nox -s "test-python-$PYTHON_VERSION" -- --report-dir "tests/results/python/$CASE_ID"
+  artifacts:
+    when: always
+    reports:
+      junit: tests/results/python/*/junit.xml
+    paths:
+      - tests/results/python/
+    expire_in: 7 days
+
+test-python-windows:
+  stage: check
+  extends:
+    - .windows-x64
+    - .development-rules
+  script:
+    - uv run --locked --only-group automation nox -s "test-python-{{ cookiecutter.max_python_version }}" -- --report-dir "tests/results/python/windows-x64-py{{ cookiecutter.max_python_version.replace('.', '') }}"
+  artifacts:
+    when: always
+    reports:
+      junit: tests/results/python/*/junit.xml
+    paths:
+      - tests/results/python/
+    expire_in: 7 days
+
+# Optional paid/OSS hosted macOS ARM64 Python tests (also add to coverage.needs):
+# test-python-macos:
+#   stage: check
+#   extends:
+#     - .macos-arm64
+#     - .development-rules
+#   script:
+#     - uv run --locked --only-group automation nox -s "test-python-{{ cookiecutter.max_python_version }}" -- --report-dir "tests/results/python/macos-arm64-py{{ cookiecutter.max_python_version.replace('.', '') }}"
+#   artifacts:
+#     when: always
+#     reports:
+#       junit: tests/results/python/*/junit.xml
+#     paths:
+#       - tests/results/python/
+#     expire_in: 7 days
+
+coverage:
+  stage: report
+  extends:
+    - .linux-x64
+    - .development-rules
+  needs:
+    - job: test-python-linux
+      artifacts: true
+    - job: test-python-windows
+      artifacts: true
+    # - job: test-python-macos
+    #   artifacts: true
+  script:
+    - uv run --locked --only-group automation nox -s coverage -- --data-dir tests/results/python
+  artifacts:
+    when: always
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+    paths:
+      - coverage.xml
+      - coverage-html/
+    expire_in: 7 days

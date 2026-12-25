@@ -1,50 +1,47 @@
+# .github/workflows/build-rust.yml
+# See https://docs.github.com/en/actions/reference/workflow-syntax-for-github-actions
+
 name: Build Rust Core
 
 on:
   pull_request:
-    paths:
-      - "rust/**/*.rs"
-      - "rust/**/Cargo.toml"
-      - "rust/Cargo.lock"
-      - "noxfile.py"
-      - ".github/workflows/build-rust.yml"
   push:
     branches:
       - main
-      - master
-    paths:
-      - "rust/**/*.rs"
-      - "rust/**/Cargo.toml"
-      - "rust/Cargo.lock"
-      - "noxfile.py"
-      - ".github/workflows/build-rust.yml"
-
+      - develop
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-rust-{{ "${{ github.event.pull_request.number || github.ref }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
 
 jobs:
   build-rust:
-    name: Build Rust Core
-    runs-on: {{ "${{ matrix.platform.runner }}" }}
+    name: Build Rust Core ({{ "${{ matrix.target }}" }})
+    runs-on: {{ "${{ matrix.runner }}" }}
     strategy:
+      fail-fast: false
       matrix:
-        platform:
-          - runner: ubuntu-latest
+        include:
+          - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - runner: ubuntu-latest
+          - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-          - runner: macos-latest
+          - runner: macos-15-intel
             target: x86_64-apple-darwin
-          - runner: macos-latest
+          - runner: macos-15
             target: aarch64-apple-darwin
-          - runner: windows-latest
+          - runner: windows-2022
             target: x86_64-pc-windows-msvc
-          - runner: windows-latest
+          - runner: windows-2022
             target: i686-pc-windows-msvc
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -52,32 +49,25 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: {{ "${{ matrix.platform.target }}" }}
+          targets: {{ "${{ matrix.target }}" }}
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust/"
-          key: {{ "${{ matrix.platform.target }}" }}
+          key: {{ "${{ matrix.target }}" }}
 
-      - name: Set up cross-compilation toolchain (Linux)
-        if: contains(matrix.platform.target, 'linux')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-multilib
-          if [[ "{{ "${{ matrix.platform.target }}" }}" == *"aarch64"* ]]; then
-            sudo apt-get install -y gcc-aarch64-linux-gnu
-          fi
-          if [[ "{{ "${{ matrix.platform.target }}" }}" == *"musl"* ]]; then
-            sudo apt-get install -y musl-tools
-          fi
+      - name: Install Linux musl tools
+        if: runner.os == 'Linux' && contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
 
       - name: Build Rust Core for target
-        run: cargo build --locked --release --target {{ "${{ matrix.platform.target }}" }} --manifest-path rust/core/Cargo.toml
-
-      - name: Upload Rust build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: rust-artifacts-{{ "${{ matrix.platform.target }}" }}
-          path: rust/target/{{ "${{ matrix.platform.target }}" }}/release/
-          retention-days: 7
+        run: uv run --locked --only-group automation nox -s build-rust -- --target {{ "${{ matrix.target }}" }}

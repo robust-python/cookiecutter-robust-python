@@ -1,0 +1,56 @@
+# .gitlab/ci/release-check.yml
+
+release-check:
+  stage: check
+  extends:
+{%- if cookiecutter.add_rust_extension %}
+    - .linux-x64-rust
+{%- else %}
+    - .linux-x64
+{%- endif %}
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv run --locked --only-group automation nox -s release-check -- --expected-sha "$RELEASE_SHA"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^(release|hotfix)\//
+    - if: $CI_PIPELINE_SOURCE == "web" && $PIPELINE_TASK == "release-review"
+
+release-check-tag:
+  stage: check
+  extends:
+{%- if cookiecutter.add_rust_extension %}
+    - .linux-x64-rust
+{%- else %}
+    - .linux-x64
+{%- endif %}
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - git fetch origin main:refs/remotes/origin/main --tags
+    - uv run --locked --only-group automation nox -s release-check -- --expected-sha "$CI_COMMIT_SHA"
+    - uv run --locked --only-group automation nox -s release-check-tag -- "$CI_COMMIT_TAG" --expected-sha "$CI_COMMIT_SHA"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v/
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+
+check-rust-semver:
+  stage: build
+  extends:
+    - .linux-x64-rust
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv run --locked --only-group automation nox -s check-rust-semver
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v/
+      needs: [release-check-tag]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^(release|hotfix)\//
+      needs: [release-check]
+    - if: $CI_PIPELINE_SOURCE == "web" && $PIPELINE_TASK == "release-review"
+      needs: [release-check]
+{%- endif %}

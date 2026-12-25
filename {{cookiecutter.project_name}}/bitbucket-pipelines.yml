@@ -1,9 +1,9 @@
-#file: noinspection InvalidFileLocation
 # bitbucket-pipelines.yml
-# See https://support.atlassian.com/bitbucket-cloud/docs/get-started-with-bitbucket-pipelines/
-# This is currently untested serves as a best guess for an equivalent pipeline
+# Bitbucket Pipelines configuration for {{ cookiecutter.project_name }}.
+# Default configuration uses only Bitbucket Cloud free-tier Linux x64 runners.
+# Uncomment paid ARM Linux or self-hosted Windows/macOS blocks below when configured.
 
-image: ghcr.io/astral-sh/uv:latest-python3.14-bookworm-slim
+image: ghcr.io/astral-sh/uv:python{{ cookiecutter.max_python_version }}-bookworm
 
 definitions:
   caches:
@@ -12,690 +12,951 @@ definitions:
         files:
           - pyproject.toml
           - uv.lock
-          - requirements*.txt
-          - "**/requirements*.txt"
       path: .uv-cache
-    pip-deps:
+{%- if cookiecutter.add_rust_extension %}
+    cargo-deps:
       key:
         files:
-          - pyproject.toml
-          - uv.lock
-          - requirements*.txt
-          - "**/requirements*.txt"
-      path: .cache/pip
+          - rust/Cargo.lock
+      path: /usr/local/cargo/registry
+{%- endif %}
 
-  # Shared configuration for uv
-  services:
-    docker:
-      memory: 2048
-
-pipelines:
-  # A maintainer-created annotated tag is the release authority. Bitbucket
-  # validates and builds it, but publication remains a local maintainer action
-  # because PyPI and crates.io do not accept Bitbucket as a trusted publisher.
-  tags:
-    'v*':
-      - step:
-          name: Validate Release Tag
-{% if cookiecutter.add_rust_extension %}
-          image: rust:latest
-{% endif %}
-          clone:
-            depth: full
-          caches:
-            - uv-deps
-          script:
-{% if cookiecutter.add_rust_extension %}
-            - curl -LsSf https://astral.sh/uv/install.sh | sh
-            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
-{% endif %}
-            - export UV_CACHE_DIR=.uv-cache
-            - git fetch origin main:refs/remotes/origin/main --tags
-            - uv run --locked nox -s validate-release
-            - uv run --locked nox -s validate-release-tag -- "$BITBUCKET_TAG"
-{% if not cookiecutter.add_rust_extension %}
-      - step:
-          name: Build Release Artifacts
-          caches:
-            - uv-deps
-          script:
-            - export UV_CACHE_DIR=.uv-cache
-            - uv run --locked nox -s build-release -- --kind all --out-dir dist
-          artifacts:
-            - dist/**
-{% else %}
-      - step:
-          name: Build Release Source Distribution
-          image: rust:latest
-          script:
-            - curl -LsSf https://astral.sh/uv/install.sh | sh
-            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
-            - uv run --locked nox -s build-release -- --kind sdist --out-dir dist
-          artifacts:
-            - dist/**
-      - parallel:
-          steps:
-{% if cookiecutter.rust_python_abi == 'abi3' %}
-            - step:
-                name: Build Linux x86-64 abi3 Wheel
-                image: rust:latest
-                script:
-                  - curl -LsSf https://astral.sh/uv/install.sh | sh
-                  - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
-                  - uv python install "{{ cookiecutter.min_python_version }}"
-                  - uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --python "{{ cookiecutter.min_python_version }}" --out-dir dist
-                artifacts:
-                  - dist/**
-{% else %}
-{% for python in cookiecutter.python_versions %}
-            - step:
-                name: Build Linux x86-64 CPython {{ python }} Wheel
-                image: rust:latest
-                script:
-                  - curl -LsSf https://astral.sh/uv/install.sh | sh
-                  - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
-                  - uv python install "{{ python }}"
-                  - uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --python "{{ python }}" --out-dir dist
-                artifacts:
-                  - dist/**
-{% endfor %}
-{% endif %}
-{% endif %}
-
-  # Default pipeline for pushes to any branch
-  default:
-    - step:
-        name: Python Quality Checks
+  steps:
+    - step: &lint-python
+        name: Lint Python
         caches:
           - uv-deps
-          - pip-deps
         script:
           - export UV_CACHE_DIR=.uv-cache
           - export UV_LINK_MODE=copy
-          - uv --version
-          - uvx nox -t quality
-          - uv cache prune --ci
-        after-script:
-          - echo "Python quality checks completed"
+          - uv run --locked --only-group automation nox -s format-python -- --check
+          - uv run --locked --only-group automation nox -s lint-python
+{%- for version in cookiecutter.python_versions %}
 
-{% if cookiecutter.add_rust_extension %}
-    - step:
-        name: Rust Quality Checks
-        image: rust:latest
+    - step: &typecheck-python-{{ version.replace('.', '') }}
+        name: Typecheck Python {{ version }}
+{%- if cookiecutter.add_rust_extension %}
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+{%- else %}
+        caches:
+          - uv-deps
+{%- endif %}
         script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+{%- if cookiecutter.add_rust_extension %}
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+          - uv python install "{{ version }}"
+          - uv run --locked --only-group automation nox -s "typecheck-python-{{ version }}"
+
+    - step: &test-python-linux-{{ version.replace('.', '') }}
+        name: Test Python {{ version }} (Linux x64)
+{%- if cookiecutter.add_rust_extension %}
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+{%- else %}
+        caches:
+          - uv-deps
+{%- endif %}
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+{%- if cookiecutter.add_rust_extension %}
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+          - uv python install "{{ version }}"
+          - uv run --locked --only-group automation nox -s "test-python-{{ version }}" -- --report-dir "tests/results/python/linux-x64-py{{ version.replace('.', '') }}"
+        artifacts:
+          - tests/results/python/linux-x64-py{{ version.replace('.', '') }}/**
+{%- endfor %}
+
+    # Optional self-hosted macOS ARM64 & Windows x64 test steps (uncomment and add to parallel groups):
+    # - step: &test-python-macos
+    #     name: Test Python {{ cookiecutter.max_python_version }} (macOS ARM64)
+    #     runs-on: [self.hosted, macos, arm64]
+    #     script:
+    #       - uv run --locked --only-group automation nox -s "test-python-{{ cookiecutter.max_python_version }}" -- --report-dir "tests/results/python/macos-arm64-py{{ cookiecutter.max_python_version.replace('.', '') }}"
+    #     artifacts:
+    #       - tests/results/python/macos-arm64-py{{ cookiecutter.max_python_version.replace('.', '') }}/**
+    #
+    # - step: &test-python-windows
+    #     name: Test Python {{ cookiecutter.max_python_version }} (Windows x64)
+    #     runs-on: [self.hosted, windows, x64]
+    #     script:
+    #       - uv run --locked --only-group automation nox -s "test-python-{{ cookiecutter.max_python_version }}" -- --report-dir "tests/results/python/windows-x64-py{{ cookiecutter.max_python_version.replace('.', '') }}"
+    #     artifacts:
+    #       - tests/results/python/windows-x64-py{{ cookiecutter.max_python_version.replace('.', '') }}/**
+
+    - step: &coverage
+        name: Combine and Enforce Python Coverage
+        caches:
+          - uv-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - uv run --locked --only-group automation nox -s coverage -- --data-dir tests/results/python
+        artifacts:
+          - coverage.xml
+          - coverage-html/**
+
+    - step: &security-python-source
+        name: Scan Python Source (Bandit)
+        caches:
+          - uv-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - uv run --locked --only-group automation nox -s security-python
+
+    - step: &audit-python
+        name: Audit Python Dependencies (pip-audit)
+        caches:
+          - uv-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - uv run --locked --only-group automation nox -s audit-python
+
+    - step: &build-docs
+        name: Build Documentation
+{%- if cookiecutter.add_rust_extension %}
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+{%- else %}
+        caches:
+          - uv-deps
+{%- endif %}
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+{%- if cookiecutter.add_rust_extension %}
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+          - uv run --locked --only-group automation nox -s build-docs
+        artifacts:
+          - docs/_build/html/**
+{%- if cookiecutter.add_rust_extension %}
+
+    - step: &lint-rust
+        name: Lint Rust
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
           - rustup component add rustfmt clippy
           - curl -LsSf https://astral.sh/uv/install.sh | sh
-          - export PATH="$PATH:/root/.cargo/bin"
-          - uvx nox -s format-rust
-          - uvx nox -s lint-rust
-        after-script:
-          - echo "Rust quality checks completed"
-{% endif %}
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s format-rust -- --check
+          - uv run --locked --only-group automation nox -s lint-rust
 
-    - step:
-        name: Security Checks
+    - step: &test-rust-linux
+        name: Test Rust (Linux x64)
+        image: rust:bookworm
         caches:
           - uv-deps
-          - pip-deps
+          - cargo-deps
         script:
           - export UV_CACHE_DIR=.uv-cache
           - export UV_LINK_MODE=copy
-          - uvx nox -s security-python
-          - uv cache prune --ci
-        after-script:
-          - echo "Security checks completed"
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s test-rust
 
-    # Parallel typecheck execution across Python versions
-    - parallel:
-        steps:
-          - step:
-              name: Typecheck Python 3.10
-              image: ghcr.io/astral-sh/uv:latest-python3.10-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s typecheck-3.10
-                - uv cache prune --ci
+    # Optional self-hosted macOS and Windows Rust tests (uncomment when runners exist):
+    # - step: &test-rust-macos
+    #     name: Test Rust (macOS ARM64)
+    #     runs-on: [self.hosted, macos, arm64]
+    #     script:
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv run --locked --only-group automation nox -s test-rust
+    # - step: &test-rust-windows
+    #     name: Test Rust (Windows x64)
+    #     runs-on: [self.hosted, windows, x64]
+    #     script:
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv run --locked --only-group automation nox -s test-rust
 
-          - step:
-              name: Typecheck Python 3.11
-              image: ghcr.io/astral-sh/uv:latest-python3.11-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s typecheck-3.11
-                - uv cache prune --ci
+    - step: &test-rust-msrv
+        name: Test Rust MSRV {{ cookiecutter.rust_version }}
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - rustup toolchain install "{{ cookiecutter.rust_version }}" --profile minimal
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s test-rust
 
-          - step:
-              name: Typecheck Python 3.12
-              image: ghcr.io/astral-sh/uv:latest-python3.12-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s typecheck-3.12
-                - uv cache prune --ci
+    # Optional self-hosted macOS and Windows Rust tests (uncomment when runners exist):
+    # - step: &test-rust-macos
+    #     name: Test Rust (macOS ARM64)
+    #     runs-on: [self.hosted, macos, arm64]
+    #     script:
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv run --locked --only-group automation nox -s test-rust
+    # - step: &test-rust-windows
+    #     name: Test Rust (Windows x64)
+    #     runs-on: [self.hosted, windows, x64]
+    #     script:
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv run --locked --only-group automation nox -s test-rust-msrv
 
-          - step:
-              name: Typecheck Python 3.13
-              image: ghcr.io/astral-sh/uv:latest-python3.13-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s typecheck-3.13
-                - uv cache prune --ci
+    - step: &audit-rust
+        name: Audit Rust Dependencies (cargo-audit)
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s audit-rust
 
-          - step:
-              name: Typecheck Python 3.14
-              image: ghcr.io/astral-sh/uv:latest-python3.14-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s typecheck-3.14
-                - uv cache prune --ci
+    - step: &build-rust-linux-x64-gnu
+        name: Build Rust Core (x86_64-unknown-linux-gnu)
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s build-rust -- --target x86_64-unknown-linux-gnu
 
-    # Parallel test execution across Python versions and platforms
-    - parallel:
-        steps:
-          # Linux testing across all Python versions
-          - step:
-              name: Test Python 3.10 (Linux)
-              image: ghcr.io/astral-sh/uv:latest-python3.10-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s tests-python-3.10
-                - uv cache prune --ci
-              artifacts:
-                - tests/results/*.xml
-                - coverage.xml
+    - step: &build-rust-linux-x64-musl
+        name: Build Rust Core (x86_64-unknown-linux-musl)
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - apt-get update && apt-get install -y musl-tools
+          - rustup target add x86_64-unknown-linux-musl
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s build-rust -- --target x86_64-unknown-linux-musl
 
-          - step:
-              name: Test Python 3.11 (Linux)
-              image: ghcr.io/astral-sh/uv:latest-python3.11-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s tests-python-3.11
-                - uv cache prune --ci
-              artifacts:
-                - tests/results/*.xml
-                - coverage.xml
+    - step: &build-rust-linux-arm64-gnu
+        name: Build Rust Core (aarch64-unknown-linux-gnu)
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - apt-get update && apt-get install -y gcc-aarch64-linux-gnu
+          - rustup target add aarch64-unknown-linux-gnu
+          - export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s build-rust -- --target aarch64-unknown-linux-gnu
 
-          - step:
-              name: Test Python 3.12 (Linux)
-              image: ghcr.io/astral-sh/uv:latest-python3.12-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s tests-python-3.12
-                - uv cache prune --ci
-              artifacts:
-                - tests/results/*.xml
-                - coverage.xml
+    - step: &build-rust-linux-arm64-musl
+        name: Build Rust Core (aarch64-unknown-linux-musl)
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - apt-get update && apt-get install -y gcc-aarch64-linux-gnu musl-tools
+          - rustup target add aarch64-unknown-linux-musl
+          # Works while rust/core stays pure-Rust (rlib); switch to a musl cross-compiler or zig if adding C dependencies.
+          - export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s build-rust -- --target aarch64-unknown-linux-musl
 
-          - step:
-              name: Test Python 3.13 (Linux)
-              image: ghcr.io/astral-sh/uv:latest-python3.13-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s tests-python-3.13
-                - uv cache prune --ci
-              artifacts:
-                - tests/results/*.xml
-                - coverage.xml
+    # Optional self-hosted Windows & macOS Rust targets (uncomment when self-hosted runners exist):
+    # - step: &build-rust-windows-x64
+    #     name: Build Rust Core (x86_64-pc-windows-msvc)
+    #     runs-on: [self.hosted, windows, x64]
+    #     script:
+    #       - uv run --locked --only-group automation nox -s build-rust -- --target x86_64-pc-windows-msvc
+    # - step: &build-rust-windows-x86
+    #     name: Build Rust Core (i686-pc-windows-msvc)
+    #     runs-on: [self.hosted, windows, x64]
+    #     script:
+    #       - uv run --locked --only-group automation nox -s build-rust -- --target i686-pc-windows-msvc
+    # - step: &build-rust-macos-arm64
+    #     name: Build Rust Core (aarch64-apple-darwin)
+    #     runs-on: [self.hosted, macos, arm64]
+    #     script:
+    #       - uv run --locked --only-group automation nox -s build-rust -- --target aarch64-apple-darwin
+    # - step: &build-rust-macos-x64
+    #     name: Build Rust Core (x86_64-apple-darwin)
+    #     runs-on: [self.hosted, macos, arm64]
+    #     script:
+    #       - uv run --locked --only-group automation nox -s build-rust -- --target x86_64-apple-darwin
+{%- endif %}
 
-          - step:
-              name: Test Python 3.14 (Linux)
-              image: ghcr.io/astral-sh/uv:latest-python3.14-bookworm-slim
-              caches:
-                - uv-deps
-                - pip-deps
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - uvx nox -s tests-python-3.14
-                - uv cache prune --ci
-              artifacts:
-                - tests/results/*.xml
-                - coverage.xml
+    - step: &release-check
+        name: Validate Release Metadata
+{%- if cookiecutter.add_rust_extension %}
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+{%- else %}
+        caches:
+          - uv-deps
+{%- endif %}
+        clone:
+          depth: full
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+{%- if cookiecutter.add_rust_extension %}
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping release-check: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - git checkout --detach "$BITBUCKET_COMMIT"
+          - uv run --locked --only-group automation nox -s release-check -- --expected-sha "$BITBUCKET_COMMIT"
 
-          # Cross-platform testing with latest Python
-          - step:
-              name: Test Python 3.14 (macOS)
-              runs-on: macos
-              script:
-                - export UV_CACHE_DIR=.uv-cache
-                - export UV_LINK_MODE=copy
-                - curl -LsSf https://astral.sh/uv/install.sh | sh
-                - export PATH="$PATH:$HOME/.cargo/bin"
-                - uvx nox -s tests-python-3.14
-                - uv cache prune --ci
-              artifacts:
-                - tests/results/*.xml
-                - coverage.xml
+    - step: &release-check-tag
+        name: Validate Annotated Release Tag
+{%- if cookiecutter.add_rust_extension %}
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+{%- else %}
+        caches:
+          - uv-deps
+{%- endif %}
+        clone:
+          depth: full
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+{%- if cookiecutter.add_rust_extension %}
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+          - git fetch origin main:refs/remotes/origin/main --tags
+          - uv run --locked --only-group automation nox -s release-check -- --expected-sha "$BITBUCKET_COMMIT"
+          - uv run --locked --only-group automation nox -s release-check-tag -- "$BITBUCKET_TAG" --expected-sha "$BITBUCKET_COMMIT"
 
-          - step:
-              name: Test Python 3.14 (Windows)
-              runs-on: windows
-              script:
-                - set UV_CACHE_DIR=.uv-cache
-                - set UV_LINK_MODE=copy
-                - powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-                - uvx nox -s tests-python-3.14
-                - uv cache prune --ci
-              artifacts:
-                - tests/results/*.xml
-                - coverage.xml
+    - step: &release-notes
+        name: Render Release Notes
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping release-notes: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - git checkout --detach "$BITBUCKET_COMMIT"
+          - git fetch --tags
+          - if [ -n "$BITBUCKET_TAG" ]; then uv run --locked --only-group automation nox -s release-notes -- "$BITBUCKET_TAG" release-notes.md; else uv run --locked --only-group automation nox -s release-notes; fi
+        artifacts:
+          - release-notes.md
 
-{% if cookiecutter.add_rust_extension %}
-          - step:
-              name: Test Rust
-              image: rust:latest
-              script:
-                - curl -LsSf https://astral.sh/uv/install.sh | sh
-                - export PATH="$PATH:/root/.cargo/bin"
-                - uvx nox -s tests-rust
-{% endif %}
+    - step: &build-python-sdist
+        name: Build and Smoke-Test Python sdist
+{%- if cookiecutter.add_rust_extension %}
+        image: rust:bookworm
+        caches:
+          - uv-deps
+          - cargo-deps
+{%- else %}
+        caches:
+          - uv-deps
+{%- endif %}
+        clone:
+          depth: full
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+{%- if cookiecutter.add_rust_extension %}
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping build-python-sdist: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - git checkout --detach "$BITBUCKET_COMMIT"
+          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv run --locked --only-group automation nox -s build-python-sdist -- --out-dir dist/sdist
+        artifacts:
+          - dist/sdist/**
+{%- if not cookiecutter.add_rust_extension %}
 
-  # Pipeline for main/master branch
-  branches:
-    main:
-      - step:
-          name: Python Quality Checks
-          caches:
-            - uv-deps
-            - pip-deps
-          script:
-            - export UV_CACHE_DIR=.uv-cache
-            - export UV_LINK_MODE=copy
-            - uv --version
-            - uvx nox -t quality
-            - uv cache prune --ci
+    - step: &build-python-wheel
+        name: Build and Smoke-Test Python Wheel
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping build-python-wheel: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - git checkout --detach "$BITBUCKET_COMMIT"
+          - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}" --python "{{ cookiecutter.max_python_version }}"
+        artifacts:
+          - dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}/**
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
 
-{% if cookiecutter.add_rust_extension %}
-      - step:
-          name: Rust Quality Checks
-          image: rust:latest
-          script:
-            - rustup component add rustfmt clippy
-            - curl -LsSf https://astral.sh/uv/install.sh | sh
-            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
-            - uvx nox -s format-rust
-            - uvx nox -s lint-rust
-{% endif %}
+    - step: &build-python-wheel-linux-x64-abi3
+        name: Build and Smoke-Test Wheel (linux-x64-abi3)
+        image: rust:bookworm
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping build-python-wheel: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - git checkout --detach "$BITBUCKET_COMMIT"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/linux-x64-abi3 --python "{{ cookiecutter.min_python_version }}" --target x86_64-unknown-linux-gnu
+        artifacts:
+          - dist/wheels/linux-x64-abi3/**
 
-      - step:
-          name: Security Checks
-          caches:
-            - uv-deps
-            - pip-deps
-          script:
-            - export UV_CACHE_DIR=.uv-cache
-            - export UV_LINK_MODE=copy
-            - uvx nox -s security-python
-            - uv cache prune --ci
+    # Optional paid ARM Linux & self-hosted Windows/macOS wheel steps (also update release-bundle expected cases):
+    # - step: &build-python-wheel-linux-arm64-abi3
+    #     name: Build and Smoke-Test Wheel (linux-arm64-abi3)
+    #     runtime:
+    #       cloud:
+    #         arch: arm
+    #     image: rust:bookworm
+    #     clone:
+    #       depth: full
+    #     script:
+    #       - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then exit 0; fi
+    #       - curl -LsSf https://astral.sh/uv/install.sh | sh
+    #       - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    #       - git checkout --detach "$BITBUCKET_COMMIT"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/linux-arm64-abi3 --python "{{ cookiecutter.min_python_version }}" --target aarch64-unknown-linux-gnu
+    #     artifacts:
+    #       - dist/wheels/linux-arm64-abi3/**
+    # - step: &build-python-wheel-windows-x64-abi3
+    #     name: Build and Smoke-Test Wheel (windows-x64-abi3)
+    #     runs-on: [self.hosted, windows, x64]
+    #     clone:
+    #       depth: full
+    #     script:
+    #       - if ($env:BITBUCKET_PR_DESTINATION_BRANCH -and $env:BITBUCKET_PR_DESTINATION_BRANCH -ne "main") { exit 0 }
+    #       - git checkout --detach $env:BITBUCKET_COMMIT
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/windows-x64-abi3 --python "{{ cookiecutter.min_python_version }}" --target x86_64-pc-windows-msvc
+    #     artifacts:
+    #       - dist/wheels/windows-x64-abi3/**
+    # - step: &build-python-wheel-macos-arm64-abi3
+    #     name: Build and Smoke-Test Wheel (macos-arm64-abi3)
+    #     runs-on: [self.hosted, macos, arm64]
+    #     clone:
+    #       depth: full
+    #     script:
+    #       - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then exit 0; fi
+    #       - git checkout --detach "$BITBUCKET_COMMIT"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/macos-arm64-abi3 --python "{{ cookiecutter.min_python_version }}" --target aarch64-apple-darwin
+    #     artifacts:
+    #       - dist/wheels/macos-arm64-abi3/**
+    # - step: &build-python-wheel-macos-x64-abi3
+    #     name: Build and Smoke-Test Wheel (macos-x64-abi3)
+    #     runs-on: [self.hosted, macos, x64]
+    #     clone:
+    #       depth: full
+    #     script:
+    #       - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then exit 0; fi
+    #       - git checkout --detach "$BITBUCKET_COMMIT"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/macos-x64-abi3 --python "{{ cookiecutter.min_python_version }}" --target x86_64-apple-darwin
+    #     artifacts:
+    #       - dist/wheels/macos-x64-abi3/**
+{%- else %}
+{%- for version in cookiecutter.python_versions %}
 
-      # Parallel typecheck execution across Python versions
-      - parallel:
-          steps:
-            - step:
-                name: Typecheck Python 3.10
-                image: ghcr.io/astral-sh/uv:latest-python3.10-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s typecheck-3.10
-                  - uv cache prune --ci
+    - step: &build-python-wheel-linux-x64-py{{ version.replace('.', '') }}
+        name: Build and Smoke-Test Wheel (linux-x64-py{{ version.replace('.', '') }})
+        image: rust:bookworm
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping build-python-wheel: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - git checkout --detach "$BITBUCKET_COMMIT"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv python install "{{ version }}"
+          - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/linux-x64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target x86_64-unknown-linux-gnu
+        artifacts:
+          - dist/wheels/linux-x64-py{{ version.replace('.', '') }}/**
+{%- endfor %}
 
-            - step:
-                name: Typecheck Python 3.11
-                image: ghcr.io/astral-sh/uv:latest-python3.11-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s typecheck-3.11
-                  - uv cache prune --ci
+    # Optional paid ARM Linux & self-hosted Windows/macOS per-version CPython wheel steps (also update release-bundle expected cases):
+{%- for version in cookiecutter.python_versions %}
+    # - step: &build-python-wheel-linux-arm64-py{{ version.replace('.', '') }}
+    #     name: Build and Smoke-Test Wheel (linux-arm64-py{{ version.replace('.', '') }})
+    #     runtime:
+    #       cloud:
+    #         arch: arm
+    #     image: rust:bookworm
+    #     clone:
+    #       depth: full
+    #     script:
+    #       - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then exit 0; fi
+    #       - curl -LsSf https://astral.sh/uv/install.sh | sh
+    #       - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    #       - git checkout --detach "$BITBUCKET_COMMIT"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv python install "{{ version }}"
+    #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/linux-arm64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target aarch64-unknown-linux-gnu
+    #     artifacts:
+    #       - dist/wheels/linux-arm64-py{{ version.replace('.', '') }}/**
+    # - step: &build-python-wheel-windows-x64-py{{ version.replace('.', '') }}
+    #     name: Build and Smoke-Test Wheel (windows-x64-py{{ version.replace('.', '') }})
+    #     runs-on: [self.hosted, windows, x64]
+    #     clone:
+    #       depth: full
+    #     script:
+    #       - if ($env:BITBUCKET_PR_DESTINATION_BRANCH -and $env:BITBUCKET_PR_DESTINATION_BRANCH -ne "main") { exit 0 }
+    #       - git checkout --detach $env:BITBUCKET_COMMIT
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv python install "{{ version }}"
+    #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/windows-x64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target x86_64-pc-windows-msvc
+    #     artifacts:
+    #       - dist/wheels/windows-x64-py{{ version.replace('.', '') }}/**
+    # - step: &build-python-wheel-macos-arm64-py{{ version.replace('.', '') }}
+    #     name: Build and Smoke-Test Wheel (macos-arm64-py{{ version.replace('.', '') }})
+    #     runs-on: [self.hosted, macos, arm64]
+    #     clone:
+    #       depth: full
+    #     script:
+    #       - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then exit 0; fi
+    #       - git checkout --detach "$BITBUCKET_COMMIT"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv python install "{{ version }}"
+    #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/macos-arm64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target aarch64-apple-darwin
+    #     artifacts:
+    #       - dist/wheels/macos-arm64-py{{ version.replace('.', '') }}/**
+    # - step: &build-python-wheel-macos-x64-py{{ version.replace('.', '') }}
+    #     name: Build and Smoke-Test Wheel (macos-x64-py{{ version.replace('.', '') }})
+    #     runs-on: [self.hosted, macos, x64]
+    #     clone:
+    #       depth: full
+    #     script:
+    #       - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then exit 0; fi
+    #       - git checkout --detach "$BITBUCKET_COMMIT"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
+    #       - uv python install "{{ version }}"
+    #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/macos-x64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target x86_64-apple-darwin
+    #     artifacts:
+    #       - dist/wheels/macos-x64-py{{ version.replace('.', '') }}/**
+{%- endfor %}
+{%- endif %}
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
 
-            - step:
-                name: Typecheck Python 3.12
-                image: ghcr.io/astral-sh/uv:latest-python3.12-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s typecheck-3.12
-                  - uv cache prune --ci
+    - step: &check-rust-semver
+        name: Check Public Rust API Compatibility
+        image: rust:bookworm
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping check-rust-semver: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - git checkout --detach "$BITBUCKET_COMMIT"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s check-rust-semver
 
-            - step:
-                name: Typecheck Python 3.13
-                image: ghcr.io/astral-sh/uv:latest-python3.13-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s typecheck-3.13
-                  - uv cache prune --ci
+    - step: &package-rust
+        name: Package Rust Core Crate
+        image: rust:bookworm
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping package-rust: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - git checkout --detach "$BITBUCKET_COMMIT"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s package-rust
+        artifacts:
+          - rust/target/package/*.crate
+{%- endif %}
 
-            - step:
-                name: Typecheck Python 3.14
-                image: ghcr.io/astral-sh/uv:latest-python3.14-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s typecheck-3.14
-                  - uv cache prune --ci
+    - step: &release-bundle
+        name: Assemble Verified Release Bundle
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping release-bundle: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - git checkout --detach "$BITBUCKET_COMMIT"
+{%- if not cookiecutter.add_rust_extension %}
+          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$BITBUCKET_COMMIT" --expected-case python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$BITBUCKET_COMMIT" --expected-case linux-x64-abi3
+{%- else %}
+          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$BITBUCKET_COMMIT"{% for version in cookiecutter.python_versions %} --expected-case linux-x64-py{{ version.replace('.', '') }}{% endfor %}
+{%- endif %}
+        artifacts:
+          - release-bundle/**
 
-      # Parallel test execution across Python versions and platforms
-      - parallel:
-          steps:
-            # Linux testing across all Python versions
-            - step:
-                name: Test Python 3.10 (Linux)
-                image: ghcr.io/astral-sh/uv:latest-python3.10-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s tests-python-3.10
-                  - uv cache prune --ci
-                artifacts:
-                  - tests/results/*.xml
-                  - coverage.xml
+    - step: &publish-python
+        name: Publish Python Distributions to PyPI
+        deployment: pypi
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+        script:
+          # Configure secured, project-scoped UV_PUBLISH_TOKEN in Bitbucket Deployment 'pypi'.
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - uv run --locked --only-group automation nox -s publish-python -- --index pypi --trusted-publishing never release-bundle/python/*
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
 
-            - step:
-                name: Test Python 3.11 (Linux)
-                image: ghcr.io/astral-sh/uv:latest-python3.11-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s tests-python-3.11
-                  - uv cache prune --ci
-                artifacts:
-                  - tests/results/*.xml
-                  - coverage.xml
+    - step: &publish-rust
+        name: Publish Rust Core Crate to crates.io
+        deployment: crates-io
+        image: rust:bookworm
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+          - cargo-deps
+        script:
+          # Configure secured, crate-scoped CARGO_REGISTRY_TOKEN in Bitbucket Deployment 'crates-io'.
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - curl -LsSf https://astral.sh/uv/install.sh | sh
+          - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          - uv python install "{{ cookiecutter.max_python_version }}"
+          - uv run --locked --only-group automation nox -s publish-rust
+{%- endif %}
 
-            - step:
-                name: Test Python 3.12 (Linux)
-                image: ghcr.io/astral-sh/uv:latest-python3.12-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s tests-python-3.12
-                  - uv cache prune --ci
-                artifacts:
-                  - tests/results/*.xml
-                  - coverage.xml
-
-            - step:
-                name: Test Python 3.13 (Linux)
-                image: ghcr.io/astral-sh/uv:latest-python3.13-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s tests-python-3.13
-                  - uv cache prune --ci
-                artifacts:
-                  - tests/results/*.xml
-                  - coverage.xml
-
-            - step:
-                name: Test Python 3.14 (Linux)
-                image: ghcr.io/astral-sh/uv:latest-python3.14-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s tests-python-3.14
-                  - uv cache prune --ci
-                artifacts:
-                  - tests/results/*.xml
-                  - coverage.xml
-
-            # Cross-platform testing with latest Python
-            - step:
-                name: Test Python 3.14 (macOS)
-                runs-on: macos
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - curl -LsSf https://astral.sh/uv/install.sh | sh
-                  - export PATH="$PATH:$HOME/.cargo/bin"
-                  - uvx nox -s tests-python-3.14
-                  - uv cache prune --ci
-                artifacts:
-                  - tests/results/*.xml
-                  - coverage.xml
-
-            - step:
-                name: Test Python 3.14 (Windows)
-                runs-on: windows
-                script:
-                  - set UV_CACHE_DIR=.uv-cache
-                  - set UV_LINK_MODE=copy
-                  - powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-                  - uvx nox -s tests-python-3.14
-                  - uv cache prune --ci
-                artifacts:
-                  - tests/results/*.xml
-                  - coverage.xml
-
-{% if cookiecutter.add_rust_extension %}
-            - step:
-                name: Test Rust
-                image: rust:latest
-                script:
-                  - curl -LsSf https://astral.sh/uv/install.sh | sh
-                  - export PATH="$PATH:/root/.cargo/bin"
-                  - uvx nox -s tests-rust
-{% endif %}
-
-      - step:
-          name: Build Package
-          caches:
-            - uv-deps
-            - pip-deps
-          script:
-            - export UV_CACHE_DIR=.uv-cache
-            - export UV_LINK_MODE=copy
-            - uvx nox -s build-python
-            - uv cache prune --ci
-          artifacts:
-            - dist/**
-
-  # Pipeline for pull requests
+pipelines:
   pull-requests:
     'release/*':
-      - step:
-          name: Validate Release Metadata
-{% if cookiecutter.add_rust_extension %}
-          image: rust:latest
-{% endif %}
-          caches:
-            - uv-deps
-          script:
-{% if cookiecutter.add_rust_extension %}
-            - curl -LsSf https://astral.sh/uv/install.sh | sh
-            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
-{% endif %}
-            - export UV_CACHE_DIR=.uv-cache
-            - uv run --locked nox -s validate-release
-{% if not cookiecutter.add_rust_extension %}
-      - step:
-          name: Build Release Artifacts
-          caches:
-            - uv-deps
-          script:
-            - export UV_CACHE_DIR=.uv-cache
-            - uv run --locked nox -s build-release -- --kind all --out-dir dist
-          artifacts:
-            - dist/**
-{% else %}
-      - step:
-          name: Build Release Source Distribution
-          image: rust:latest
-          script:
-            - curl -LsSf https://astral.sh/uv/install.sh | sh
-            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
-            - uv run --locked nox -s build-release -- --kind sdist --out-dir dist
-          artifacts:
-            - dist/**
-      - step:
-          name: Build Host Native Wheel
-          image: rust:latest
-          script:
-            - curl -LsSf https://astral.sh/uv/install.sh | sh
-            - export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
-            - uv python install "{{ cookiecutter.max_python_version }}"
-            - uv run --locked nox -s build-release -- --kind wheel --target x86_64-unknown-linux-gnu --python "{{ cookiecutter.max_python_version }}" --out-dir dist
-          artifacts:
-            - dist/**
-{% endif %}
-
-    '**':
-      - step:
-          name: Python Quality Checks
-          caches:
-            - uv-deps
-            - pip-deps
-          script:
-            - export UV_CACHE_DIR=.uv-cache
-            - export UV_LINK_MODE=copy
-            - uv --version
-            - uvx nox -t quality
-            - uv cache prune --ci
-
-{% if cookiecutter.add_rust_extension %}
-      - step:
-          name: Rust Quality Checks
-          image: rust:latest
-          script:
-            - rustup component add rustfmt clippy
-            - curl -LsSf https://astral.sh/uv/install.sh | sh
-            - export PATH="$PATH:/root/.cargo/bin"
-            - uvx nox -s format-rust
-            - uvx nox -s lint-rust
-{% endif %}
-
-      - step:
-          name: Security Checks
-          caches:
-            - uv-deps
-            - pip-deps
-          script:
-            - export UV_CACHE_DIR=.uv-cache
-            - export UV_LINK_MODE=copy
-            - uvx nox -s security-python
-            - uv cache prune --ci
-
-      # Parallel test execution for PRs (reduced matrix for speed)
       - parallel:
           steps:
-            - step:
-                name: Test Python 3.10 (Linux)
-                image: ghcr.io/astral-sh/uv:latest-python3.10-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s tests-python-3.10
-                  - uv cache prune --ci
+            - step: *lint-python
+{%- for version in cookiecutter.python_versions %}
+            - step: *typecheck-python-{{ version.replace('.', '') }}
+            - step: *test-python-linux-{{ version.replace('.', '') }}
+{%- endfor %}
+            - step: *security-python-source
+            - step: *audit-python
+            - step: *build-docs
+{%- if cookiecutter.add_rust_extension %}
+            - step: *lint-rust
+            - step: *test-rust-linux
+            - step: *test-rust-msrv
+            - step: *audit-rust
+            - step: *build-rust-linux-x64-gnu
+            - step: *build-rust-linux-x64-musl
+            - step: *build-rust-linux-arm64-gnu
+            - step: *build-rust-linux-arm64-musl
+{%- endif %}
+      - step: *coverage
+      - step: *release-check
+      - parallel:
+          steps:
+            - step: *build-python-sdist
+{%- if not cookiecutter.add_rust_extension %}
+            - step: *build-python-wheel
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+            - step: *build-python-wheel-linux-x64-abi3
+{%- else %}
+{%- for version in cookiecutter.python_versions %}
+            - step: *build-python-wheel-linux-x64-py{{ version.replace('.', '') }}
+{%- endfor %}
+{%- endif %}
+            - step: *release-notes
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+            - step: *check-rust-semver
+            - step: *package-rust
+{%- endif %}
+      - step: *release-bundle
 
-            - step:
-                name: Test Python 3.14 (Linux)
-                image: ghcr.io/astral-sh/uv:latest-python3.14-bookworm-slim
-                caches:
-                  - uv-deps
-                  - pip-deps
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - uvx nox -s tests-python-3.14
-                  - uv cache prune --ci
+    'hotfix/*':
+      - parallel:
+          steps:
+            - step: *lint-python
+{%- for version in cookiecutter.python_versions %}
+            - step: *typecheck-python-{{ version.replace('.', '') }}
+            - step: *test-python-linux-{{ version.replace('.', '') }}
+{%- endfor %}
+            - step: *security-python-source
+            - step: *audit-python
+            - step: *build-docs
+{%- if cookiecutter.add_rust_extension %}
+            - step: *lint-rust
+            - step: *test-rust-linux
+            - step: *test-rust-msrv
+            - step: *audit-rust
+            - step: *build-rust-linux-x64-gnu
+            - step: *build-rust-linux-x64-musl
+            - step: *build-rust-linux-arm64-gnu
+            - step: *build-rust-linux-arm64-musl
+{%- endif %}
+      - step: *coverage
+      - step: *release-check
+      - parallel:
+          steps:
+            - step: *build-python-sdist
+{%- if not cookiecutter.add_rust_extension %}
+            - step: *build-python-wheel
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+            - step: *build-python-wheel-linux-x64-abi3
+{%- else %}
+{%- for version in cookiecutter.python_versions %}
+            - step: *build-python-wheel-linux-x64-py{{ version.replace('.', '') }}
+{%- endfor %}
+{%- endif %}
+            - step: *release-notes
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+            - step: *check-rust-semver
+            - step: *package-rust
+{%- endif %}
+      - step: *release-bundle
 
-            # Cross-platform testing with latest Python
-            - step:
-                name: Test Python 3.14 (macOS)
-                runs-on: macos
-                script:
-                  - export UV_CACHE_DIR=.uv-cache
-                  - export UV_LINK_MODE=copy
-                  - curl -LsSf https://astral.sh/uv/install.sh | sh
-                  - export PATH="$PATH:$HOME/.cargo/bin"
-                  - uvx nox -s tests-python-3.14
-                  - uv cache prune --ci
+    '**':
+      - parallel:
+          steps:
+            - step: *lint-python
+{%- for version in cookiecutter.python_versions %}
+            - step: *typecheck-python-{{ version.replace('.', '') }}
+            - step: *test-python-linux-{{ version.replace('.', '') }}
+{%- endfor %}
+            - step: *security-python-source
+            - step: *audit-python
+            - step: *build-docs
+{%- if cookiecutter.add_rust_extension %}
+            - step: *lint-rust
+            - step: *test-rust-linux
+            - step: *test-rust-msrv
+            - step: *audit-rust
+            - step: *build-rust-linux-x64-gnu
+            - step: *build-rust-linux-x64-musl
+            - step: *build-rust-linux-arm64-gnu
+            - step: *build-rust-linux-arm64-musl
+{%- endif %}
+      - step: *coverage
 
-            - step:
-                name: Test Python 3.14 (Windows)
-                runs-on: windows
-                script:
-                  - set UV_CACHE_DIR=.uv-cache
-                  - set UV_LINK_MODE=copy
-                  - powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-                  - uvx nox -s tests-python-3.14
-                  - uv cache prune --ci
+  branches:
+    main:
+      - parallel:
+          steps:
+            - step: *lint-python
+{%- for version in cookiecutter.python_versions %}
+            - step: *typecheck-python-{{ version.replace('.', '') }}
+            - step: *test-python-linux-{{ version.replace('.', '') }}
+{%- endfor %}
+            - step: *security-python-source
+            - step: *audit-python
+            - step: *build-docs
+{%- if cookiecutter.add_rust_extension %}
+            - step: *lint-rust
+            - step: *test-rust-linux
+            - step: *test-rust-msrv
+            - step: *audit-rust
+            - step: *build-rust-linux-x64-gnu
+            - step: *build-rust-linux-x64-musl
+            - step: *build-rust-linux-arm64-gnu
+            - step: *build-rust-linux-arm64-musl
+{%- endif %}
+      - step: *coverage
 
-{% if cookiecutter.add_rust_extension %}
-            - step:
-                name: Test Rust
-                image: rust:latest
-                script:
-                  - curl -LsSf https://astral.sh/uv/install.sh | sh
-                  - export PATH="$PATH:/root/.cargo/bin"
-                  - uvx nox -s tests-rust
-{% endif %}
+    develop:
+      - parallel:
+          steps:
+            - step: *lint-python
+{%- for version in cookiecutter.python_versions %}
+            - step: *typecheck-python-{{ version.replace('.', '') }}
+            - step: *test-python-linux-{{ version.replace('.', '') }}
+{%- endfor %}
+            - step: *security-python-source
+            - step: *audit-python
+            - step: *build-docs
+{%- if cookiecutter.add_rust_extension %}
+            - step: *lint-rust
+            - step: *test-rust-linux
+            - step: *test-rust-msrv
+            - step: *audit-rust
+            - step: *build-rust-linux-x64-gnu
+            - step: *build-rust-linux-x64-musl
+            - step: *build-rust-linux-arm64-gnu
+            - step: *build-rust-linux-arm64-musl
+{%- endif %}
+      - step: *coverage
+
+  tags:
+    # Release candidates build, smoke-test, and retain release-bundle + release-notes.md without publishing.
+    'v*-rc*':
+      - step: *release-check-tag
+      - parallel:
+          steps:
+            - step: *build-python-sdist
+{%- if not cookiecutter.add_rust_extension %}
+            - step: *build-python-wheel
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+            - step: *build-python-wheel-linux-x64-abi3
+{%- else %}
+{%- for version in cookiecutter.python_versions %}
+            - step: *build-python-wheel-linux-x64-py{{ version.replace('.', '') }}
+{%- endfor %}
+{%- endif %}
+            - step: *release-notes
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+            - step: *check-rust-semver
+            - step: *package-rust
+{%- endif %}
+      - step: *release-bundle
+
+    # Stable tags build, smoke-test, assemble the bundle, and publish automatically.
+    'v*':
+      - step: *release-check-tag
+      - parallel:
+          steps:
+            - step: *build-python-sdist
+{%- if not cookiecutter.add_rust_extension %}
+            - step: *build-python-wheel
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+            - step: *build-python-wheel-linux-x64-abi3
+{%- else %}
+{%- for version in cookiecutter.python_versions %}
+            - step: *build-python-wheel-linux-x64-py{{ version.replace('.', '') }}
+{%- endfor %}
+{%- endif %}
+            - step: *release-notes
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+            - step: *check-rust-semver
+            - step: *package-rust
+{%- endif %}
+      - step: *release-bundle
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+      - parallel:
+          steps:
+            - step: *publish-python
+            - step: *publish-rust
+{%- else %}
+      - step: *publish-python
+{%- endif %}
+
+  custom:
+    development:
+      - parallel:
+          steps:
+            - step: *lint-python
+{%- for version in cookiecutter.python_versions %}
+            - step: *typecheck-python-{{ version.replace('.', '') }}
+            - step: *test-python-linux-{{ version.replace('.', '') }}
+{%- endfor %}
+            - step: *security-python-source
+            - step: *audit-python
+            - step: *build-docs
+{%- if cookiecutter.add_rust_extension %}
+            - step: *lint-rust
+            - step: *test-rust-linux
+            - step: *test-rust-msrv
+            - step: *audit-rust
+            - step: *build-rust-linux-x64-gnu
+            - step: *build-rust-linux-x64-musl
+            - step: *build-rust-linux-arm64-gnu
+            - step: *build-rust-linux-arm64-musl
+{%- endif %}
+      - step: *coverage
+
+    security:
+{%- if cookiecutter.add_rust_extension %}
+      - parallel:
+          steps:
+            - step: *audit-python
+            - step: *audit-rust
+{%- else %}
+      - step: *audit-python
+{%- endif %}
+
+    release-review:
+      - step: *release-check
+      - parallel:
+          steps:
+            - step: *build-python-sdist
+{%- if not cookiecutter.add_rust_extension %}
+            - step: *build-python-wheel
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+            - step: *build-python-wheel-linux-x64-abi3
+{%- else %}
+{%- for version in cookiecutter.python_versions %}
+            - step: *build-python-wheel-linux-x64-py{{ version.replace('.', '') }}
+{%- endfor %}
+{%- endif %}
+            - step: *release-notes
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+            - step: *check-rust-semver
+            - step: *package-rust
+{%- endif %}
+      - step: *release-bundle

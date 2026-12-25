@@ -1,0 +1,104 @@
+# .gitlab/ci/release-publish.yml
+# Automated stable tag publication (OIDC where supported, masked+protected token fallback)
+# and native GitLab Release creation for stable and -rc tags.
+
+publish-python:
+  stage: publish
+  extends:
+    - .linux-x64
+  environment:
+    name: pypi
+  variables:
+    GIT_DEPTH: "0"
+  resource_group: release-publish-python-$CI_COMMIT_TAG
+  id_tokens:
+    PYPI_ID_TOKEN:
+      aud: pypi
+  needs:
+    - job: release-bundle
+      artifacts: true
+    - job: release-notes
+      artifacts: false
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+    - job: check-rust-semver
+      artifacts: false
+    - job: package-rust
+      artifacts: false
+{%- endif %}
+  script:
+    # On GitLab.com, uv publish automatically exchanges PYPI_ID_TOKEN when UV_PUBLISH_TOKEN is unset.
+    # On self-managed GitLab, configure a masked+protected UV_PUBLISH_TOKEN in the pypi environment.
+    - uv run --locked --only-group automation nox -s publish-python -- --index pypi --trusted-publishing automatic release-bundle/python/*
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+
+publish-rust:
+  stage: publish
+  extends:
+    - .linux-x64-rust
+  environment:
+    name: crates-io
+  variables:
+    GIT_DEPTH: "0"
+  resource_group: release-publish-rust-$CI_COMMIT_TAG
+  needs:
+    - job: release-bundle
+      artifacts: false
+    - job: release-notes
+      artifacts: false
+    - job: check-rust-semver
+      artifacts: false
+    - job: package-rust
+      artifacts: false
+  script:
+    # Configure a masked+protected, crate-scoped CARGO_REGISTRY_TOKEN in the crates-io environment
+    # (works on both GitLab.com and self-managed GitLab; see docs/releasing.md for GitLab.com OIDC).
+    - uv run --locked --only-group automation nox -s publish-rust
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+{%- endif %}
+
+release-page:
+  stage: release
+  tags:
+    - saas-linux-small-amd64
+  image: registry.gitlab.com/gitlab-org/cli:latest
+  resource_group: release-page-$CI_COMMIT_TAG
+  script:
+    - echo "Creating GitLab Release $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: Release $CI_COMMIT_TAG
+    description: ./release-notes.md
+    assets:
+      links:
+        - name: PyPI package
+          url: https://pypi.org/project/{{ cookiecutter.project_name }}/
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+        - name: crates.io crate
+          url: https://crates.io/crates/{{ cookiecutter.rust_project_name }}
+{%- endif %}
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      needs:
+        - job: publish-python
+          artifacts: false
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+        - job: publish-rust
+          artifacts: false
+{%- endif %}
+        - job: release-notes
+          artifacts: true
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$/
+      needs:
+        - job: release-bundle
+          artifacts: false
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+        - job: check-rust-semver
+          artifacts: false
+        - job: package-rust
+          artifacts: false
+{%- endif %}
+        - job: release-notes
+          artifacts: true

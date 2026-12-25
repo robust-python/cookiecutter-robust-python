@@ -1,49 +1,59 @@
 # .github/workflows/security-python.yml
 # See https://docs.github.com/en/actions/reference/workflow-syntax-for-github-actions
 
-name: Check Python Code Security
+name: Check Python Security
 
 on:
   pull_request:
-    paths:
-      - "src/**/*.py"
-      - "tests/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - "bandit.yml"
-      - ".ruff.toml"
-      - ".github/workflows/security-python.yml"
   push:
     branches:
       - main
-      - master
-    paths:
-      - "src/**/*.py"
-      - "tests/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - "bandit.yml"
-      - ".ruff.toml"
-      - ".github/workflows/security-python.yml"
-
+      - develop
+  schedule:
+    - cron: "0 6 * * 1"
   workflow_dispatch:
 
-jobs:
-  security-python:
-    name: Run Python Code Security Checks
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+concurrency:
+  group: security-python-{{ "${{ github.event.pull_request.number || github.ref }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
+
+jobs:
+  security-python-source:
+    name: Scan Python Source (Bandit)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Install uv
+      - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version-file: ".github/workflows/.python-version"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
-      - name: Run Python code security analysis
-        run: uvx nox -s security-python
+      - name: Run Bandit security scan
+        run: uv run --locked --only-group automation nox -s security-python
+
+  audit-python:
+    name: Audit Python Dependencies (pip-audit)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Audit locked Python dependencies
+        run: uv run --locked --only-group automation nox -s audit-python

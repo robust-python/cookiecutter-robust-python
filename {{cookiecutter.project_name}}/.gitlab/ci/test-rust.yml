@@ -1,0 +1,35 @@
+# .gitlab/ci/test-rust.yml
+
+test-rust-linux:
+  stage: check
+  extends:
+    - .linux-x64-rust
+    - .development-rules
+  script:
+    - uv run --locked --only-group automation nox -s test-rust
+
+test-rust-windows:
+  stage: check
+  extends:
+    - .windows-x64
+    - .development-rules
+  script:
+    - uv run --locked --only-group automation nox -s test-rust
+
+test-rust-msrv:
+  stage: check
+  extends:
+    - .linux-x64-rust
+    - .development-rules
+  script:
+    - rustup toolchain install "{{ cookiecutter.rust_version }}" --profile minimal
+    - uv run --locked --only-group automation nox -s test-rust-msrv
+
+# Optional paid/OSS hosted macOS ARM64 Rust tests:
+# test-rust-macos:
+#   stage: check
+#   extends:
+#     - .macos-arm64
+#     - .development-rules
+#   script:
+#     - uv run --locked --only-group automation nox -s test-rust

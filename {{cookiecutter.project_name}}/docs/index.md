@@ -1,7 +1,13 @@
 ```{include} ../README.md
-
+:end-before: <!-- github-only -->
 ```
 
+[cookiecutter-robust-python]: https://github.com/robust-python/cookiecutter-robust-python
+[documentation]: usage
+[pip-documentation]: https://pip.pypa.io/en/stable/
+[uv-documentation]: https://docs.astral.sh/uv/
+[nox-documentation]: https://nox.thea.codes/en/stable/
+[release-procedure]: releasing
 [license]: license
 [contributor guide]: contributing
 [command-line reference]: usage

@@ -10,7 +10,7 @@
 
 ## Installation
 
-You can install `{{ cookiecutter.package_name }}` via [pip](pip-documentation) from PyPI:
+You can install `{{ cookiecutter.package_name }}` via [pip][pip-documentation] from PyPI:
 
 ```bash
 pip install {{ cookiecutter.package_name }}
@@ -25,7 +25,7 @@ To set up `{{ cookiecutter.package_name }}` for local development:
     git clone https://{{ cookiecutter.repository_host }}/{{ cookiecutter.repository_path }}.git
     cd {{ cookiecutter.project_name }}
     ```
-2.  Install dependencies using [:term:`uv`](uv-documentation):
+2.  Install dependencies using [uv][uv-documentation]:
     ```bash
     uv sync
     ```
@@ -63,7 +63,7 @@ For detailed API documentation and CLI command references, see the **[Documentat
 
 ## Development Workflow
 
-This project uses a robust set of tools for development, testing, and quality assurance. All significant automated tasks are run via [:term:`Nox`](nox-documentation), orchestrated by the central `noxfile.py`.
+This project uses a robust set of tools for development, testing, and quality assurance. All significant automated tasks are run via [Nox][nox-documentation], orchestrated by the central `noxfile.py`.
 
 - **Run linters:** `uv run --locked --only-group automation nox -s lint`
 - **Run type checks:** `uv run --locked --only-group automation nox -s typecheck`
@@ -74,7 +74,7 @@ This project uses a robust set of tools for development, testing, and quality as
 
 Explore the `noxfile.py` and the project documentation for detailed information on the automated workflow.
 
-Maintainers use the [release procedure](docs/releasing.md) to prepare version and changelog changes with Commitizen, validate the artifacts locally or in CI, and publish from an annotated release tag. TestPyPI remains available as an optional rehearsal.
+Maintainers use the [release procedure][release-procedure] to prepare version and changelog changes with Commitizen, validate the artifacts locally or in CI, and publish from an annotated release tag. TestPyPI remains available as an optional rehearsal.
 
 ## Contributing
 
@@ -82,20 +82,24 @@ Maintainers use the [release procedure](docs/releasing.md) to prepare version an
 
 Report bugs or suggest features via the [issue tracker](https://{{ cookiecutter.repository_host }}/{{ cookiecutter.repository_path }}/issues).
 
-See [CONTRIBUTING.md](#) for contribution guidelines.
+See [CONTRIBUTING.md][contributor guide] for contribution guidelines.
 
 ## License
 
-Distributed under the terms of the **{{ cookiecutter.license }}** license. See [LICENSE](LICENSE) for details.
+Distributed under the terms of the **{{ cookiecutter.license }}** license. See [LICENSE][license] for details.
 
 ---
 
 **This project was generated from the [cookiecutter-robust-python template][cookiecutter-robust-python].**
 
+<!-- github-only -->
 <!-- Reference Links -->
 
 [cookiecutter-robust-python]: https://github.com/robust-python/cookiecutter-robust-python
 [documentation]: https://{{ cookiecutter.project_name.replace('_', '-') }}.readthedocs.io/
 [pip-documentation]: https://pip.pypa.io/en/stable/
-[nox-documentation]: https://nox.thea.codes/en/stable/
 [uv-documentation]: https://docs.astral.sh/uv/
+[nox-documentation]: https://nox.thea.codes/en/stable/
+[release-procedure]: docs/releasing.md
+[contributor guide]: CONTRIBUTING.md
+[license]: LICENSE

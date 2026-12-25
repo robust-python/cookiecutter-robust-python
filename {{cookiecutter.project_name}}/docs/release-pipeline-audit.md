@@ -1,6 +1,6 @@
 # Release pipeline sacrifice audit
 
-> Historical note: [ADR 0003](decisions/0003-provider-neutral-tag-releases.md) supersedes the release process reviewed here. The current process uses Commitizen, Nox, and a maintainer-created tag. It no longer provides the TestPyPI gate, automatic registry reconciliation, GitHub-only finalization, or automatic backmerge described in this audit.
+> Historical note: [ADR 0003](decisions/0003-provider-neutral-tag-releases.md) (amended by [ADR 0004](decisions/0004-automated-multi-provider-releases-and-ci-defaults.md)) supersedes the release process reviewed here. The current process uses Commitizen, Nox, and an annotated `v*` tag to drive automated publication across GitHub, GitLab, and Bitbucket without a mandatory TestPyPI gate or automatic backmerge.
 
 This audit covers the template changes introduced in the range
 `37cfec5..fc7237f` and their rendered Python and Maturin demos. It records

@@ -34,7 +34,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.min_python_version }}"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
       - name: Check Python formatting
         run: uv run --locked --only-group automation nox -s format-python -- --check

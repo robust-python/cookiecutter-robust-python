@@ -186,7 +186,7 @@ def build_wheel_command(
 @app.command("check-artifact")
 def check_artifact_command(
     artifact: Annotated[Path, typer.Argument()],
-    python_request: Annotated[str, typer.Option("--python")] = CONFIGURATION.min_python,
+    python_request: Annotated[str, typer.Option("--python")] = CONFIGURATION.max_python,
 ) -> None:
     """Install one wheel or source distribution into an isolated venv and import it."""
     check_artifact(

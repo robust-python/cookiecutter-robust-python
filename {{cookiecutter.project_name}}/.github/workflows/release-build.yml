@@ -47,7 +47,7 @@ jobs:
       - name: Set up automation Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.min_python_version }}"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
       - name: Install minimum smoke-test Python
         run: uv python install "{{ cookiecutter.min_python_version }}"
@@ -71,9 +71,9 @@ jobs:
       matrix:
         include:
 {%- if not cookiecutter.add_rust_extension %}
-          - case: python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}
+          - case: python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
             runner: ubuntu-24.04
-            python: "{{ cookiecutter.min_python_version }}"
+            python: "{{ cookiecutter.max_python_version }}"
 {%- elif cookiecutter.rust_python_abi == 'abi3' %}
           - case: linux-x64-abi3
             runner: ubuntu-24.04
@@ -147,7 +147,7 @@ jobs:
       - name: Set up automation Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.min_python_version }}"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
       - name: Install build and smoke-test Python
         run: uv python install "{{ "${{ matrix.python }}" }}"
@@ -199,7 +199,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.min_python_version }}"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
       - name: Package reusable Rust core crate
         run: uv run --locked --only-group automation nox -s package-rust
@@ -234,7 +234,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.min_python_version }}"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
       - name: Download source distribution
         uses: actions/download-artifact@v4
@@ -243,11 +243,11 @@ jobs:
           path: dist/sdist
 {%- if not cookiecutter.add_rust_extension %}
 
-      - name: Download wheel (python-any-py{{ cookiecutter.min_python_version.replace('.', '') }})
+      - name: Download wheel (python-any-py{{ cookiecutter.max_python_version.replace('.', '') }})
         uses: actions/download-artifact@v4
         with:
-          name: {{ "${{ inputs.artifact-prefix }}" }}-wheel-python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}
-          path: dist/wheels/python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}
+          name: {{ "${{ inputs.artifact-prefix }}" }}-wheel-python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
+          path: dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
 {%- elif cookiecutter.rust_python_abi == 'abi3' %}
 {%- for case_id in ['linux-x64-abi3', 'linux-arm64-abi3', 'macos-x64-abi3', 'macos-arm64-abi3', 'windows-x64-abi3'] %}
 
@@ -272,7 +272,7 @@ jobs:
 
       - name: Verify completeness and assemble release bundle
 {%- if not cookiecutter.add_rust_extension %}
-        run: uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "{{ "${{ inputs.ref }}" }}" --expected-case python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}
+        run: uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "{{ "${{ inputs.ref }}" }}" --expected-case python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
 {%- elif cookiecutter.rust_python_abi == 'abi3' %}
         run: uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "{{ "${{ inputs.ref }}" }}" --expected-case linux-x64-abi3 --expected-case linux-arm64-abi3 --expected-case macos-x64-abi3 --expected-case macos-arm64-abi3 --expected-case windows-x64-abi3
 {%- else %}

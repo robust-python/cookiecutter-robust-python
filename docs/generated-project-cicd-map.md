@@ -210,7 +210,7 @@ Bitbucket cross-compiles ARM64 Linux on `linux-x64` so all four Linux targets ru
 
 | Case ID | Profile | Python | Backend | Output kind |
 | --- | --- | --- | --- | --- |
-| `python-any-py310` | `linux-x64` | `3.10` | setuptools | Universal wheel for the default pure-Python project |
+| `python-any-py314` | `linux-x64` | `3.14` | setuptools | Universal wheel for the default pure-Python project |
 
 ### W3 · Maturin abi3 release wheels
 
@@ -460,7 +460,7 @@ Keep `.readthedocs.yml` for all three providers. A connected project gets one HT
 | Service step | Input | Operation and result |
 | --- | --- | --- |
 | Checkout | Service-selected revision | `latest` tracks `main`, `stable` tracks the newest enabled stable release, PR previews depend on service settings |
-| `build.os` and `build.tools` | `ubuntu-24.04` and Python `3.10` (`min_python_version`) | Install `uv`, plus stable Rust and native prerequisites for Maturin |
+| `build.os` and `build.tools` | `ubuntu-24.04` and Python `3.14` (`max_python_version`) | Install `uv`, plus stable Rust and native prerequisites for Maturin |
 | `build.jobs` | `pyproject.toml`, `uv.lock`, `automation` and `docs` groups | Prepare the locked launcher and importable project |
 | `build.jobs.build.html` | `docs/` and `docs/conf.py` | `build-docs -- --out-dir "$READTHEDOCS_OUTPUT/html"` produces `$READTHEDOCS_OUTPUT/html/index.html` and assets |
 | Hosting | HTML output | Public project/version URL assigned by the service |
@@ -558,3 +558,4 @@ The checksum list supports comparison and recovery. It is not signed provenance 
 - **Bitbucket `pipelines.tags` precedence:** Lists `'v*-rc*'` (no publish steps) ahead of `'v*'` (stable publish steps) so `-rc` tags never reach deployment steps.
 - **Release helpers:** Implemented as a focused, strictly type-checked `scripts/release_tools/` package (with `rust.py` removed for pure-Python projects via `hooks/post_gen_project.py`), called from thin Nox sessions via `uv run --locked --only-group dev python -m scripts.release_tools`.
 - **Release notes:** `release-notes` reads the single validated Commitizen-generated `## v<version> (` section from committed `CHANGELOG.md` so review PRs and tagged releases produce identical notes without triggering Commitizen's `--incremental` `NoRevisionError` on untagged commits.
+- **Default tooling Python (`max_python_version`):** Single-version tooling sessions (`DEFAULT_PYTHON_VERSION`, `setup-venv.py`, `audit-python`, `build-docs`, `.readthedocs.yml`, and CI automation setups) use `max_python_version` so dev and docs dependencies (`docutils`, `filelock`, `soupsieve`) receive upstream security fixes and pass `pip-audit`, while `requires-python`, matrix tests/typechecks, `build-python-sdist`, and `abi3` wheel builds continue verifying `min_python_version` floor compatibility.

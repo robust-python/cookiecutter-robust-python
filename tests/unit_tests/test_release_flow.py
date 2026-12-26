@@ -283,3 +283,34 @@ def test_nox_coverage_remaps_src_and_pins_coverage_file_env(
 
     assert "*/src" in coveragerc
     assert all("COVERAGE_FILE" in cast("dict[str, str]", options.get("env", {})) for _, options in session.calls)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+def test_default_tooling_python_aligns_with_max_python_version(
+    robust_demo: Path,
+    rendered_release_noxfile: ModuleType,
+) -> None:
+    namespace = vars(rendered_release_noxfile)
+    python_versions = cast("list[str]", namespace["PYTHON_VERSIONS"])
+    default_python = cast("str", namespace["DEFAULT_PYTHON_VERSION"])
+    setup_venv_source = (robust_demo / "scripts" / "setup-venv.py").read_text(encoding="utf-8")
+
+    assert default_python == python_versions[-1]
+    assert f'default="{default_python}"' in setup_venv_source
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+def test_nox_audit_python_uses_isolated_cache_dir_unless_overridden(
+    rendered_release_noxfile: ModuleType,
+) -> None:
+    default_session = _RecordingNoxSession([])
+    _session_function(rendered_release_noxfile, "audit_python")(default_session)
+    pip_audit_default = default_session.calls[-1][0]
+
+    custom_session = _RecordingNoxSession(["--cache-dir", "custom-cache"])
+    _session_function(rendered_release_noxfile, "audit_python")(custom_session)
+    pip_audit_custom = custom_session.calls[-1][0]
+
+    assert pip_audit_default.count("--cache-dir") == 1
+    assert pip_audit_custom.count("--cache-dir") == 1
+    assert "custom-cache" in pip_audit_custom

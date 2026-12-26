@@ -3,7 +3,7 @@ version: 2
 build:
   os: ubuntu-24.04
   tools:
-    python: "{{ cookiecutter.min_python_version }}"
+    python: "{{ cookiecutter.max_python_version }}"
 {%- if cookiecutter.add_rust_extension %}
     rust: "latest"
 {%- endif %}

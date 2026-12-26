@@ -30,7 +30,6 @@ test-python-windows:
     - .windows-x64
     - .development-rules
   script:
-    - uv python install "{{ cookiecutter.max_python_version }}"
     - uv run --locked --only-group automation nox -s "test-python-{{ cookiecutter.max_python_version }}" -- --report-dir "tests/results/python/windows-x64-py{{ cookiecutter.max_python_version.replace('.', '') }}"
   artifacts:
     when: always
@@ -47,7 +46,6 @@ test-python-windows:
 #     - .macos-arm64
 #     - .development-rules
 #   script:
-#     - uv python install "{{ cookiecutter.max_python_version }}"
 #     - uv run --locked --only-group automation nox -s "test-python-{{ cookiecutter.max_python_version }}" -- --report-dir "tests/results/python/macos-arm64-py{{ cookiecutter.max_python_version.replace('.', '') }}"
 #   artifacts:
 #     when: always

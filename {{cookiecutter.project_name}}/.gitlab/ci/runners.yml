@@ -53,14 +53,14 @@
 .linux-x64:
   tags:
     - saas-linux-small-amd64
-  image: ghcr.io/astral-sh/uv:python{{ cookiecutter.min_python_version }}-bookworm
+  image: ghcr.io/astral-sh/uv:python{{ cookiecutter.max_python_version }}-bookworm
   extends:
     - .uv-cache-linux-x64
 
 .linux-arm64:
   tags:
     - saas-linux-small-arm64
-  image: ghcr.io/astral-sh/uv:python{{ cookiecutter.min_python_version }}-bookworm
+  image: ghcr.io/astral-sh/uv:python{{ cookiecutter.max_python_version }}-bookworm
   extends:
     - .uv-cache-linux-arm64
 {%- if cookiecutter.add_rust_extension %}
@@ -74,7 +74,7 @@
   before_script:
     - curl -LsSf https://astral.sh/uv/install.sh | sh
     - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-    - uv python install "{{ cookiecutter.min_python_version }}"
+    - uv python install "{{ cookiecutter.max_python_version }}"
 
 .linux-arm64-rust:
   tags:
@@ -85,7 +85,7 @@
   before_script:
     - curl -LsSf https://astral.sh/uv/install.sh | sh
     - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-    - uv python install "{{ cookiecutter.min_python_version }}"
+    - uv python install "{{ cookiecutter.max_python_version }}"
 {%- endif %}
 
 .windows-x64:
@@ -101,7 +101,7 @@
 {%- endif %}
     - Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
     - $env:PATH = "$env:USERPROFILE\.local\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
-    - uv python install "{{ cookiecutter.min_python_version }}"
+    - uv python install "{{ cookiecutter.max_python_version }}"
 
 # Optional paid/OSS hosted macOS ARM64 runner (uncomment when enabled on your GitLab plan):
 # .macos-arm64:
@@ -122,7 +122,7 @@
 {%- endif %}
 #     - curl -LsSf https://astral.sh/uv/install.sh | sh
 #     - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-#     - uv python install "{{ cookiecutter.min_python_version }}"
+#     - uv python install "{{ cookiecutter.max_python_version }}"
 
 # Optional self-hosted macOS Intel runner (uncomment when registered on your project):
 # .macos-x64:
@@ -142,4 +142,4 @@
 {%- endif %}
 #     - curl -LsSf https://astral.sh/uv/install.sh | sh
 #     - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-#     - uv python install "{{ cookiecutter.min_python_version }}"
+#     - uv python install "{{ cookiecutter.max_python_version }}"

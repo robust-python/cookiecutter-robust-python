@@ -3,7 +3,7 @@
 # Default configuration uses only Bitbucket Cloud free-tier Linux x64 runners.
 # Uncomment paid ARM Linux or self-hosted Windows/macOS blocks below when configured.
 
-image: ghcr.io/astral-sh/uv:python{{ cookiecutter.min_python_version }}-bookworm
+image: ghcr.io/astral-sh/uv:python{{ cookiecutter.max_python_version }}-bookworm
 
 definitions:
   caches:
@@ -50,7 +50,7 @@ definitions:
 {%- if cookiecutter.add_rust_extension %}
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
 {%- endif %}
           - uv python install "{{ version }}"
           - uv run --locked --only-group automation nox -s "typecheck-python-{{ version }}"
@@ -72,7 +72,7 @@ definitions:
 {%- if cookiecutter.add_rust_extension %}
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
 {%- endif %}
           - uv python install "{{ version }}"
           - uv run --locked --only-group automation nox -s "test-python-{{ version }}" -- --report-dir "tests/results/python/linux-x64-py{{ version.replace('.', '') }}"
@@ -144,7 +144,7 @@ definitions:
 {%- if cookiecutter.add_rust_extension %}
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
 {%- endif %}
           - uv run --locked --only-group automation nox -s build-docs
         artifacts:
@@ -163,7 +163,7 @@ definitions:
           - rustup component add rustfmt clippy
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s format-rust -- --check
           - uv run --locked --only-group automation nox -s lint-rust
 
@@ -178,7 +178,7 @@ definitions:
           - export UV_LINK_MODE=copy
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s test-rust
 
     # Optional self-hosted macOS and Windows Rust tests (uncomment when runners exist):
@@ -186,13 +186,13 @@ definitions:
     #     name: Test Rust (macOS ARM64)
     #     runs-on: [self.hosted, macos, arm64]
     #     script:
-    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
     #       - uv run --locked --only-group automation nox -s test-rust
     # - step: &test-rust-windows
     #     name: Test Rust (Windows x64)
     #     runs-on: [self.hosted, windows, x64]
     #     script:
-    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
     #       - uv run --locked --only-group automation nox -s test-rust
 
     - step: &test-rust-msrv
@@ -207,7 +207,7 @@ definitions:
           - rustup toolchain install "{{ cookiecutter.rust_version }}" --profile minimal
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s test-rust
 
     # Optional self-hosted macOS and Windows Rust tests (uncomment when runners exist):
@@ -215,13 +215,13 @@ definitions:
     #     name: Test Rust (macOS ARM64)
     #     runs-on: [self.hosted, macos, arm64]
     #     script:
-    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
     #       - uv run --locked --only-group automation nox -s test-rust
     # - step: &test-rust-windows
     #     name: Test Rust (Windows x64)
     #     runs-on: [self.hosted, windows, x64]
     #     script:
-    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
     #       - uv run --locked --only-group automation nox -s test-rust-msrv
 
     - step: &audit-rust
@@ -235,7 +235,7 @@ definitions:
           - export UV_LINK_MODE=copy
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s audit-rust
 
     - step: &build-rust-linux-x64-gnu
@@ -249,7 +249,7 @@ definitions:
           - export UV_LINK_MODE=copy
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s build-rust -- --target x86_64-unknown-linux-gnu
 
     - step: &build-rust-linux-x64-musl
@@ -265,7 +265,7 @@ definitions:
           - rustup target add x86_64-unknown-linux-musl
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s build-rust -- --target x86_64-unknown-linux-musl
 
     - step: &build-rust-linux-arm64-gnu
@@ -282,7 +282,7 @@ definitions:
           - export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s build-rust -- --target aarch64-unknown-linux-gnu
 
     - step: &build-rust-linux-arm64-musl
@@ -300,7 +300,7 @@ definitions:
           - export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s build-rust -- --target aarch64-unknown-linux-musl
 
     # Optional self-hosted Windows & macOS Rust targets (uncomment when self-hosted runners exist):
@@ -345,7 +345,7 @@ definitions:
 {%- if cookiecutter.add_rust_extension %}
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
 {%- endif %}
           - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping release-check: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
           - git checkout --detach "$BITBUCKET_COMMIT"
@@ -370,7 +370,7 @@ definitions:
 {%- if cookiecutter.add_rust_extension %}
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
 {%- endif %}
           - git fetch origin main:refs/remotes/origin/main --tags
           - uv run --locked --only-group automation nox -s release-check -- --expected-sha "$BITBUCKET_COMMIT"
@@ -411,7 +411,7 @@ definitions:
 {%- if cookiecutter.add_rust_extension %}
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
 {%- endif %}
           - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping build-python-sdist: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
           - git checkout --detach "$BITBUCKET_COMMIT"
@@ -432,9 +432,9 @@ definitions:
           - export UV_LINK_MODE=copy
           - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping build-python-wheel: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
           - git checkout --detach "$BITBUCKET_COMMIT"
-          - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}" --python "{{ cookiecutter.min_python_version }}"
+          - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}" --python "{{ cookiecutter.max_python_version }}"
         artifacts:
-          - dist/wheels/python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}/**
+          - dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}/**
 {%- elif cookiecutter.rust_python_abi == 'abi3' %}
 
     - step: &build-python-wheel-linux-x64-abi3
@@ -544,7 +544,7 @@ definitions:
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
           - git checkout --detach "$BITBUCKET_COMMIT"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv python install "{{ version }}"
           - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/linux-x64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target x86_64-unknown-linux-gnu
         artifacts:
@@ -566,7 +566,7 @@ definitions:
     #       - curl -LsSf https://astral.sh/uv/install.sh | sh
     #       - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
     #       - git checkout --detach "$BITBUCKET_COMMIT"
-    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
     #       - uv python install "{{ version }}"
     #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/linux-arm64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target aarch64-unknown-linux-gnu
     #     artifacts:
@@ -579,7 +579,7 @@ definitions:
     #     script:
     #       - if ($env:BITBUCKET_PR_DESTINATION_BRANCH -and $env:BITBUCKET_PR_DESTINATION_BRANCH -ne "main") { exit 0 }
     #       - git checkout --detach $env:BITBUCKET_COMMIT
-    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
     #       - uv python install "{{ version }}"
     #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/windows-x64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target x86_64-pc-windows-msvc
     #     artifacts:
@@ -592,7 +592,7 @@ definitions:
     #     script:
     #       - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then exit 0; fi
     #       - git checkout --detach "$BITBUCKET_COMMIT"
-    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
     #       - uv python install "{{ version }}"
     #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/macos-arm64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target aarch64-apple-darwin
     #     artifacts:
@@ -605,7 +605,7 @@ definitions:
     #     script:
     #       - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then exit 0; fi
     #       - git checkout --detach "$BITBUCKET_COMMIT"
-    #       - uv python install "{{ cookiecutter.min_python_version }}"
+    #       - uv python install "{{ cookiecutter.max_python_version }}"
     #       - uv python install "{{ version }}"
     #       - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/macos-x64-py{{ version.replace('.', '') }}" --python "{{ version }}" --target x86_64-apple-darwin
     #     artifacts:
@@ -629,7 +629,7 @@ definitions:
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
           - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping check-rust-semver: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
           - git checkout --detach "$BITBUCKET_COMMIT"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s check-rust-semver
 
     - step: &package-rust
@@ -647,7 +647,7 @@ definitions:
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
           - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping package-rust: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
           - git checkout --detach "$BITBUCKET_COMMIT"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s package-rust
         artifacts:
           - rust/target/package/*.crate
@@ -665,7 +665,7 @@ definitions:
           - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping release-bundle: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
           - git checkout --detach "$BITBUCKET_COMMIT"
 {%- if not cookiecutter.add_rust_extension %}
-          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$BITBUCKET_COMMIT" --expected-case python-any-py{{ cookiecutter.min_python_version.replace('.', '') }}
+          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$BITBUCKET_COMMIT" --expected-case python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
 {%- elif cookiecutter.rust_python_abi == 'abi3' %}
           - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$BITBUCKET_COMMIT" --expected-case linux-x64-abi3
 {%- else %}
@@ -703,7 +703,7 @@ definitions:
           - export UV_LINK_MODE=copy
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv python install "{{ cookiecutter.max_python_version }}"
           - uv run --locked --only-group automation nox -s publish-rust
 {%- endif %}
 

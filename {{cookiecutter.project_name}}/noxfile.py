@@ -23,7 +23,7 @@ os.environ.setdefault("PYO3_USE_ABI3_FORWARD_COMPATIBILITY", "1")
 
 PYTHON_VERSIONS: list[str] = {{cookiecutter.python_versions | replace("'", '"')}}
 MIN_PYTHON_VERSION: str = PYTHON_VERSIONS[0]
-DEFAULT_PYTHON_VERSION: str = MIN_PYTHON_VERSION
+DEFAULT_PYTHON_VERSION: str = PYTHON_VERSIONS[-1]
 
 REPO_ROOT: Path = Path(__file__).parent.resolve()
 SRC_FOLDER: Path = REPO_ROOT / "src"
@@ -301,7 +301,11 @@ def audit_python(session: Session) -> None:
     """Audit locked Python runtime, dev, automation, and docs dependencies."""
     _sync_session(session, group="dev", install_project=False)
     with tempfile.TemporaryDirectory(prefix="audit-python-") as temporary_dir:
-        requirements = Path(temporary_dir) / "requirements.txt"
+        temp_path = Path(temporary_dir)
+        requirements = temp_path / "requirements.txt"
+        cache_args: list[str] = []
+        if not any(arg == "--cache-dir" or arg.startswith("--cache-dir=") for arg in session.posargs):
+            cache_args = ["--cache-dir", str(temp_path / "pip-audit-cache")]
         session.run(
             "uv",
             "export",
@@ -321,6 +325,7 @@ def audit_python(session: Session) -> None:
             str(requirements),
             "--no-deps",
             "--disable-pip",
+            *cache_args,
             *session.posargs,
         )
 

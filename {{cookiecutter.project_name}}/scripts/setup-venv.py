@@ -23,7 +23,7 @@ def main() -> None:
 def get_parser() -> argparse.ArgumentParser:
     """Creates the argument parser for setup-venv."""
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
-        prog="setup-venv", usage="python ./scripts/setup-venv.py . -p '{{cookiecutter.min_python_version}}'"
+        prog="setup-venv", usage="python ./scripts/setup-venv.py . -p '{{cookiecutter.max_python_version}}'"
     )
     parser.add_argument(
         "path",
@@ -35,7 +35,7 @@ def get_parser() -> argparse.ArgumentParser:
         "-p",
         "--python",
         dest="python_version",
-        default="{{cookiecutter.min_python_version}}",
+        default="{{cookiecutter.max_python_version}}",
         help="The Python version that will serve as the main working version used by the IDE.",
     )
     return parser

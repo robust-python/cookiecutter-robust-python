@@ -51,7 +51,7 @@ jobs:
       - name: Set up automation Python
         uses: actions/setup-python@v5
         with:
-          python-version: "{{ cookiecutter.min_python_version }}"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
       - name: Install target Python
         run: uv python install "{{ "${{ matrix.python }}" }}"

@@ -83,8 +83,8 @@ def update_demo(
         if get_current_branch() != desired_branch_name:
             git("checkout", "-b", desired_branch_name, DEMO.develop_branch)
 
-        uv("python", "pin", min_python_version)
-        uv("python", "install", min_python_version)
+        uv("python", "pin", max_python_version)
+        uv("python", "install", max_python_version)
         updated: bool = cruft.update(
             project_dir=demo_path,
             template_path=REPO_FOLDER,
@@ -99,7 +99,7 @@ def update_demo(
             raise RuntimeError(
                 f"cruft.update did not complete for {demo_name} at {demo_path}; aborting before commit and push."
             )
-        uv("lock")
+        uv("lock", "--upgrade")
         git("add", ".")
         git("commit", "-m", f"chore: {last_update_commit} -> {template_commit}", "--no-verify")
         git("push", "-u", "origin", desired_branch_name)

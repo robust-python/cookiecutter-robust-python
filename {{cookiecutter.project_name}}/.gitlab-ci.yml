@@ -1,342 +1,43 @@
 # .gitlab-ci.yml
-# See https://docs.gitlab.com/ee/ci/yaml/
-# This is currently untested and serves as a best guess for what might be an equivalent pipeline
-
-# Global settings
-image: ghcr.io/astral-sh/uv:latest-python3.13-bookworm-slim
+# Modular GitLab CI pipeline for {{ cookiecutter.project_name }}.
+# Default configuration uses only GitLab.com free-tier hosted runners (Linux x64,
+# Linux ARM64, and Windows x64). Uncomment macOS blocks in .gitlab/ci/ when paid
+# or self-hosted macOS runners are configured.
 
 variables:
-  UV_CACHE_DIR: .uv-cache
-  UV_LINK_MODE: copy
-  PIP_CACHE_DIR: $CI_PROJECT_DIR/.cache/pip
+  PIPELINE_TASK: "development"
+  UV_CACHE_DIR: "$CI_PROJECT_DIR/.uv-cache"
+  UV_LINK_MODE: "copy"
 
-# Define stages
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop")
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
 stages:
-  - quality
-  - typecheck
-  - test
-  - security
+  - check
+  - report
   - build
+  - bundle
+  - publish
   - release
 
-# Global cache configuration for uv
-.uv-cache: &uv-cache
-  cache:
-    key:
-      files:
-        - pyproject.toml
-        - uv.lock
-    paths:
-      - $UV_CACHE_DIR
-      - $PIP_CACHE_DIR
-    policy: pull-push
-  before_script:
-    - uv --version
-  after_script:
-    - uv cache prune --ci
-
-# Shared rules for when to run jobs
-.on-merge-requests-and-main: &on-merge-requests-and-main
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == "main"
-    - if: $CI_PIPELINE_SOURCE == "web"
-
-# File pattern anchors for different job types
-.python-quality-files: &python-quality-files
-  - "src/**/*.py"
-  - "tests/**/*.py"
-  - "noxfile.py"
-  - "pyproject.toml"
-  - ".ruff.toml"
-  - "pyrightconfig.json"
-  - ".gitlab-ci.yml"
-
-.python-typecheck-files: &python-typecheck-files
-  - "src/**/*.py"
-  - "tests/**/*.py"
-  - "noxfile.py"
-  - "pyproject.toml"
-  - "pyrightconfig.json"
-  - ".gitlab-ci.yml"
-
-.python-security-files: &python-security-files
-  - "src/**/*.py"
-  - "tests/**/*.py"
-  - "noxfile.py"
-  - "pyproject.toml"
-  - "bandit.yml"
-  - ".gitlab-ci.yml"
-
-.python-test-files: &python-test-files
-  - "src/**/*.py"
-  - "tests/**/*.py"
-  - "noxfile.py"
-  - "pyproject.toml"
-  - ".coveragerc"
-  - ".gitlab-ci.yml"
-
-.docs-files: &docs-files
-  - "docs/**/*"
-  - "src/**/*.py"
-  - "noxfile.py"
-  - "pyproject.toml"
-  - ".gitlab-ci.yml"
-
-.rust-files: &rust-files
-  - "rust/**/*.rs"
-  - "Cargo.toml"
-  - ".gitlab-ci.yml"
-
-# Base job template for Python quality checks
-.quality-job: &quality-job
-  stage: quality
-  <<: *uv-cache
-  <<: *on-merge-requests-and-main
-
-# Python Quality Checks Job
-quality-python:
-  <<: *quality-job
-  script:
-    - uvx nox -t quality
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *python-quality-files
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes: *python-quality-files
-    - if: $CI_PIPELINE_SOURCE == "web"
-      changes: *python-quality-files
-
-typecheck-python:
-  stage: typecheck
-  <<: *uv-cache
-  parallel:
-    matrix:
-      - PYTHON_VERSION: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-  image: ghcr.io/astral-sh/uv:latest-python$PYTHON_VERSION-bookworm-slim
-  script:
-    - uvx nox -s typecheck-$PYTHON_VERSION
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *python-typecheck-files
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes: *python-typecheck-files
-    - if: $CI_PIPELINE_SOURCE == "web"
-      changes: *python-typecheck-files
-
-# Security Checks
-security-python:
-  stage: security
-  <<: *uv-cache
-  script:
-    - uvx nox -s security-python
-  allow_failure: true
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *python-security-files
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes: *python-security-files
-    - if: $CI_PIPELINE_SOURCE == "web"
-      changes: *python-security-files
-
-# Python Tests - Using GitLab Matrix Strategy
-test-python:
-  stage: test
-  <<: *uv-cache
-  parallel:
-    matrix:
-      - PYTHON_VERSION: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-  image: ghcr.io/astral-sh/uv:latest-python$PYTHON_VERSION-bookworm-slim
-  script:
-    - uvx nox -s tests-python-${PYTHON_VERSION//.}
-  artifacts:
-    reports:
-      junit: tests/results/*.xml
-      coverage_report:
-        coverage_format: cobertura
-        path: coverage.xml
-    paths:
-      - tests/results/
-      - coverage.xml
-    expire_in: 5 days
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *python-test-files
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes: *python-test-files
-    - if: $CI_PIPELINE_SOURCE == "web"
-      changes: *python-test-files
-
-# Cross-platform testing with macOS (GitLab.com SaaS runners)
-test-python-macos:
-  stage: test
-  tags:
-    - saas-macos-medium-m1
-  before_script:
-    - curl -LsSf https://astral.sh/uv/install.sh | sh
-    - export PATH="$PATH:$HOME/.cargo/bin"
-  script:
-    - uvx nox -s tests-python-3.14
-  artifacts:
-    reports:
-      junit: tests/results/*.xml
-      coverage_report:
-        coverage_format: cobertura
-        path: coverage.xml
-    paths:
-      - tests/results/
-      - coverage.xml
-    expire_in: 5 days
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *python-test-files
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes: *python-test-files
-    - if: $CI_PIPELINE_SOURCE == "web"
-      changes: *python-test-files
-
-# Cross-platform testing with Windows (GitLab.com SaaS runners)
-test-python-windows:
-  stage: test
-  tags:
-    - saas-windows-medium-amd64
-  before_script:
-    - powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-    - $env:PATH += ";$env:USERPROFILE\.cargo\bin"
-  script:
-    - uvx nox -s tests-python-3.14
-  artifacts:
-    reports:
-      junit: tests/results/*.xml
-      coverage_report:
-        coverage_format: cobertura
-        path: coverage.xml
-    paths:
-      - tests/results/
-      - coverage.xml
-    expire_in: 5 days
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *python-test-files
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes: *python-test-files
-    - if: $CI_PIPELINE_SOURCE == "web"
-      changes: *python-test-files
-
-{% if cookiecutter.add_rust_extension -%}
-# Rust-specific jobs (conditional on rust extension flag)
-.rust-job: &rust-job
-  image: rust:latest
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *rust-files
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes: *rust-files
-    - if: $CI_PIPELINE_SOURCE == "web"
-      changes: *rust-files
-
-format-rust:
-  stage: quality
-  <<: *rust-job
-  before_script:
-    - rustup component add rustfmt
-    - curl -LsSf https://astral.sh/uv/install.sh | sh
-    - export PATH="$PATH:/root/.cargo/bin"
-  script:
-    - uvx nox -s format-rust
-
-lint-rust:
-  stage: quality
-  <<: *rust-job
-  before_script:
-    - rustup component add clippy
-    - curl -LsSf https://astral.sh/uv/install.sh | sh
-    - export PATH="$PATH:/root/.cargo/bin"
-  script:
-    - uvx nox -s lint-rust
-
-test-rust:
-  stage: test
-  <<: *rust-job
-  before_script:
-    - curl -LsSf https://astral.sh/uv/install.sh | sh
-    - export PATH="$PATH:/root/.cargo/bin"
-  script:
-    - uvx nox -s tests-rust
+include:
+  - local: ".gitlab/ci/runners.yml"
+  - local: ".gitlab/ci/lint-python.yml"
+  - local: ".gitlab/ci/typecheck-python.yml"
+  - local: ".gitlab/ci/test-python.yml"
+  - local: ".gitlab/ci/security-python.yml"
+  - local: ".gitlab/ci/build-docs.yml"
+{%- if cookiecutter.add_rust_extension %}
+  - local: ".gitlab/ci/lint-rust.yml"
+  - local: ".gitlab/ci/test-rust.yml"
+  - local: ".gitlab/ci/security-rust.yml"
+  - local: ".gitlab/ci/build-rust.yml"
 {%- endif %}
-
-# Build Stage
-build-python:
-  stage: build
-  <<: *uv-cache
-  script:
-    - uvx nox -s build-python
-  artifacts:
-    paths:
-      - dist/
-    expire_in: 30 days
-  rules:
-    - if: $CI_COMMIT_TAG
-    - if: $CI_COMMIT_BRANCH == "main"
-    - if: $CI_PIPELINE_SOURCE == "web"
-
-# Documentation build validation (ReadTheDocs handles hosting)
-build-docs:
-  stage: build
-  <<: *uv-cache
-  script:
-    - uvx nox -s build-docs
-  artifacts:
-    paths:
-      - docs/_build/html/
-    expire_in: 5 days
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *docs-files
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes: *docs-files
-    - if: $CI_PIPELINE_SOURCE == "web"
-      changes: *docs-files
-
-# Documentation build (GitLab Pages - fallback/mirror)
-pages:
-  stage: build
-  <<: *uv-cache
-  script:
-    - uvx nox -s build-docs
-    - mv docs/_build/html public
-  artifacts:
-    paths:
-      - public
-    expire_in: 30 days
-  rules:
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes: *docs-files
-
-# Test Release Job (TestPyPI)
-test-release-python:
-  stage: release
-  <<: *uv-cache
-  script:
-    - export PYPI_URL=https://test.pypi.org/legacy/
-    - uvx nox -s publish-python
-  rules:
-    - if: $CI_COMMIT_TAG
-  environment:
-    name: test
-    url: https://test.pypi.org/project/{{ cookiecutter.package_name }}/
-
-# Production Release Job (PyPI)
-release-python:
-  stage: release
-  <<: *uv-cache
-  script:
-    - uvx nox -s publish-python
-  rules:
-    - if: $CI_COMMIT_TAG
-  environment:
-    name: production
-    url: https://pypi.org/project/{{ cookiecutter.package_name }}/
-  needs:
-    - test-release-python
-  when: manual
+  - local: ".gitlab/ci/release-check.yml"
+  - local: ".gitlab/ci/release-build.yml"
+  - local: ".gitlab/ci/release-publish.yml"

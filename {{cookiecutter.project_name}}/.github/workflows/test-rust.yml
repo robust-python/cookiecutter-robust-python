@@ -1,54 +1,90 @@
+# .github/workflows/test-rust.yml
+# See https://docs.github.com/en/actions/reference/workflow-syntax-for-github-actions
+
 name: Test Rust Code
 
 on:
   pull_request:
-    paths:
-      - "rust/**/*.rs"
-      - "Cargo.toml"
-      - "noxfile.py"
-      - ".github/workflows/test-rust.yml"
   push:
     branches:
       - main
-      - master
-    paths:
-      - "rust/**/*.rs"
-      - "Cargo.toml"
-      - "noxfile.py"
-      - ".github/workflows/test-rust.yml"
-
+      - develop
   workflow_dispatch:
 
-jobs:
-  test-rust:
-    name: Run Rust Tests on {{ "${{ matrix.os }}" }}
-    runs-on: {{ "${{ matrix.os }}" }}
-    strategy:
-      matrix:
-        include:
-          - { os: "ubuntu-latest" }
-          - { os: "macos-latest" }
-          - { os: "windows-latest" }
+permissions:
+  contents: read
 
+concurrency:
+  group: test-rust-{{ "${{ github.event.pull_request.number || github.ref }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
+
+jobs:
+  test-rust-msrv:
+    name: Test Rust MSRV {{ cookiecutter.rust_version }}
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Set up Rust
-        run: rustup show
+      - name: Set up Rust {{ cookiecutter.rust_version }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "{{ cookiecutter.rust_version }}"
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust/"
+          key: msrv-{{ cookiecutter.rust_version }}-py{{ cookiecutter.max_python_version }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version-file: ".github/workflows/.python-version"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
-      - name: Run Rust tests
-        run: uvx nox -s tests-rust
+      - name: Run Rust MSRV tests
+        run: uv run --locked --only-group automation nox -s test-rust-msrv
+
+  test-rust:
+    name: Test Rust on {{ "${{ matrix.case }}" }}
+    runs-on: {{ "${{ matrix.runner }}" }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: linux-x64-stable
+            runner: ubuntu-24.04
+          - case: macos-arm64-stable
+            runner: macos-15
+          - case: windows-x64-stable
+            runner: windows-2022
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust/"
+          key: py{{ cookiecutter.max_python_version }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Run Rust workspace tests
+        run: uv run --locked --only-group automation nox -s test-rust

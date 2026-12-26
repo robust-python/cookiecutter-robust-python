@@ -64,9 +64,6 @@ nox -s generate-demo -- --add-rust-extension
 
 # Update existing demo projects
 nox -s update-demo
-
-# Clear demo cache
-nox -s clear-cache
 ```
 
 ## Contribution Workflow

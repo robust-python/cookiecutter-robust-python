@@ -1,32 +1,30 @@
+# .github/workflows/lint-rust.yml
+# See https://docs.github.com/en/actions/reference/workflow-syntax-for-github-actions
+
 name: Lint Rust Code
 
 on:
   pull_request:
-    paths:
-      - "rust/**/*.rs"
-      - "Cargo.toml"
-      - "noxfile.py"
-      - ".github/workflows/lint-rust.yml"
   push:
     branches:
       - main
-      - master
-    paths:
-      - "rust/**/*.rs"
-      - "Cargo.toml"
-      - "noxfile.py"
-      - ".github/workflows/lint-rust.yml"
-
+      - develop
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-rust-{{ "${{ github.event.pull_request.number || github.ref }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
 
 jobs:
   lint-rust:
-    name: Run Rust Linting Checks
-    runs-on: ubuntu-latest
-
+    name: Lint Rust
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -37,17 +35,20 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust/"
+          key: py{{ cookiecutter.max_python_version }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version-file: ".github/workflows/.python-version"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
-      - name: Run Rust format check
-        run: uvx nox -s format-rust
+      - name: Check Rust formatting
+        run: uv run --locked --only-group automation nox -s format-rust -- --check
 
-      - name: Run Rust lint check
-        run: uvx nox -s lint-rust
+      - name: Run Clippy lints
+        run: uv run --locked --only-group automation nox -s lint-rust

@@ -1,0 +1,289 @@
+# .github/workflows/release-build.yml
+# Reusable release build, isolated smoke test, and bundle assembly workflow.
+
+name: Release Build
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Exact commit SHA to build
+        required: true
+        type: string
+      artifact-prefix:
+        description: Prefix for uploaded artifact names
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-python-sdist:
+    name: Build and Smoke-Test Python sdist
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the exact release commit
+        uses: actions/checkout@v7
+        with:
+          ref: {{ "${{ inputs.ref }}" }}
+          fetch-depth: 0
+{%- if cookiecutter.add_rust_extension %}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust/"
+          key: sdist-py{{ cookiecutter.min_python_version }}
+{%- endif %}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up automation Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Install minimum smoke-test Python
+        run: uv python install "{{ cookiecutter.min_python_version }}"
+
+      - name: Build and smoke-test source distribution
+        run: uv run --locked --only-group automation nox -s build-python-sdist -- --out-dir dist/sdist
+
+      - name: Upload checked source distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: {{ "${{ inputs.artifact-prefix }}" }}-sdist
+          path: dist/sdist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  build-python-wheel:
+    name: Build and Smoke-Test {{ "${{ matrix.case }}" }}
+    runs-on: {{ "${{ matrix.runner }}" }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+{%- if not cookiecutter.add_rust_extension %}
+          - case: python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
+            runner: ubuntu-24.04
+            python: "{{ cookiecutter.max_python_version }}"
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+          - case: linux-x64-abi3
+            runner: ubuntu-24.04
+            python: "{{ cookiecutter.min_python_version }}"
+            target: x86_64-unknown-linux-gnu
+          - case: linux-arm64-abi3
+            runner: ubuntu-24.04-arm
+            python: "{{ cookiecutter.min_python_version }}"
+            target: aarch64-unknown-linux-gnu
+          - case: macos-x64-abi3
+            runner: macos-15-intel
+            python: "{{ cookiecutter.min_python_version }}"
+            target: x86_64-apple-darwin
+          - case: macos-arm64-abi3
+            runner: macos-15
+            python: "{{ cookiecutter.min_python_version }}"
+            target: aarch64-apple-darwin
+          - case: windows-x64-abi3
+            runner: windows-2022
+            python: "{{ cookiecutter.min_python_version }}"
+            target: x86_64-pc-windows-msvc
+{%- else %}
+{%- for version in cookiecutter.python_versions %}
+          - case: linux-x64-py{{ version.replace('.', '') }}
+            runner: ubuntu-24.04
+            python: "{{ version }}"
+            target: x86_64-unknown-linux-gnu
+          - case: linux-arm64-py{{ version.replace('.', '') }}
+            runner: ubuntu-24.04-arm
+            python: "{{ version }}"
+            target: aarch64-unknown-linux-gnu
+          - case: macos-x64-py{{ version.replace('.', '') }}
+            runner: macos-15-intel
+            python: "{{ version }}"
+            target: x86_64-apple-darwin
+          - case: macos-arm64-py{{ version.replace('.', '') }}
+            runner: macos-15
+            python: "{{ version }}"
+            target: aarch64-apple-darwin
+          - case: windows-x64-py{{ version.replace('.', '') }}
+            runner: windows-2022
+            python: "{{ version }}"
+            target: x86_64-pc-windows-msvc
+{%- endfor %}
+{%- endif %}
+    steps:
+      - name: Check out the exact release commit
+        uses: actions/checkout@v7
+        with:
+          ref: {{ "${{ inputs.ref }}" }}
+          fetch-depth: 0
+{%- if cookiecutter.add_rust_extension %}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: {{ "${{ matrix.target }}" }}
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust/"
+          key: {{ "${{ matrix.case }}" }}
+{%- endif %}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up automation Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Install build and smoke-test Python
+        run: uv python install "{{ "${{ matrix.python }}" }}"
+{%- if cookiecutter.add_rust_extension and cookiecutter.rust_python_abi == 'abi3' and cookiecutter.min_python_version != cookiecutter.max_python_version %}
+
+      - name: Install maximum abi3 smoke-test Python
+        run: uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+
+      - name: Build and smoke-test wheel
+{%- if cookiecutter.add_rust_extension %}
+        run: uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/{{ "${{ matrix.case }}" }}" --python "{{ "${{ matrix.python }}" }}" --target "{{ "${{ matrix.target }}" }}"
+{%- else %}
+        run: uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/{{ "${{ matrix.case }}" }}" --python "{{ "${{ matrix.python }}" }}"
+{%- endif %}
+
+      - name: Upload checked wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: {{ "${{ inputs.artifact-prefix }}" }}-wheel-{{ "${{ matrix.case }}" }}
+          path: dist/wheels/{{ "${{ matrix.case }}" }}/*.whl
+          if-no-files-found: error
+          retention-days: 14
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+
+  package-rust:
+    name: Package Rust Core Crate
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the exact release commit
+        uses: actions/checkout@v7
+        with:
+          ref: {{ "${{ inputs.ref }}" }}
+          fetch-depth: 0
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust/"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Package reusable Rust core crate
+        run: uv run --locked --only-group automation nox -s package-rust
+
+      - name: Upload verified crate archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: {{ "${{ inputs.artifact-prefix }}" }}-crate
+          path: rust/target/package/*.crate
+          if-no-files-found: error
+          retention-days: 14
+{%- endif %}
+
+  release-bundle:
+    name: Assemble Verified Release Bundle
+    needs:
+      - build-python-sdist
+      - build-python-wheel
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the exact release commit
+        uses: actions/checkout@v7
+        with:
+          ref: {{ "${{ inputs.ref }}" }}
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Download source distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: {{ "${{ inputs.artifact-prefix }}" }}-sdist
+          path: dist/sdist
+{%- if not cookiecutter.add_rust_extension %}
+
+      - name: Download wheel (python-any-py{{ cookiecutter.max_python_version.replace('.', '') }})
+        uses: actions/download-artifact@v4
+        with:
+          name: {{ "${{ inputs.artifact-prefix }}" }}-wheel-python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
+          path: dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+{%- for case_id in ['linux-x64-abi3', 'linux-arm64-abi3', 'macos-x64-abi3', 'macos-arm64-abi3', 'windows-x64-abi3'] %}
+
+      - name: Download wheel ({{ case_id }})
+        uses: actions/download-artifact@v4
+        with:
+          name: {{ "${{ inputs.artifact-prefix }}" }}-wheel-{{ case_id }}
+          path: dist/wheels/{{ case_id }}
+{%- endfor %}
+{%- else %}
+{%- for version in cookiecutter.python_versions %}
+{%- for platform in ['linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64', 'windows-x64'] %}
+
+      - name: Download wheel ({{ platform }}-py{{ version.replace('.', '') }})
+        uses: actions/download-artifact@v4
+        with:
+          name: {{ "${{ inputs.artifact-prefix }}" }}-wheel-{{ platform }}-py{{ version.replace('.', '') }}
+          path: dist/wheels/{{ platform }}-py{{ version.replace('.', '') }}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
+
+      - name: Verify completeness and assemble release bundle
+{%- if not cookiecutter.add_rust_extension %}
+        run: uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "{{ "${{ inputs.ref }}" }}" --expected-case python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+        run: uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "{{ "${{ inputs.ref }}" }}" --expected-case linux-x64-abi3 --expected-case linux-arm64-abi3 --expected-case macos-x64-abi3 --expected-case macos-arm64-abi3 --expected-case windows-x64-abi3
+{%- else %}
+        run: uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "{{ "${{ inputs.ref }}" }}"{% for version in cookiecutter.python_versions %}{% for platform in ['linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64', 'windows-x64'] %} --expected-case {{ platform }}-py{{ version.replace('.', '') }}{% endfor %}{% endfor %}
+{%- endif %}
+
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: {{ "${{ inputs.artifact-prefix }}" }}-bundle
+          path: release-bundle/
+          if-no-files-found: error
+          retention-days: 14

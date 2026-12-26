@@ -1,4 +1,4 @@
-"""Script responsible for first time setup of the project's venv.
+"""Script responsible for first time setup of the project's venv and lockfiles.
 
 Since this is a first time setup script, we intentionally only use builtin Python dependencies.
 """
@@ -23,7 +23,7 @@ def main() -> None:
 def get_parser() -> argparse.ArgumentParser:
     """Creates the argument parser for setup-venv."""
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
-        prog="setup-venv", usage="python ./scripts/setup-venv.py . -p '{{cookiecutter.min_python_version}}'"
+        prog="setup-venv", usage="python ./scripts/setup-venv.py . -p '{{cookiecutter.max_python_version}}'"
     )
     parser.add_argument(
         "path",
@@ -35,28 +35,38 @@ def get_parser() -> argparse.ArgumentParser:
         "-p",
         "--python",
         dest="python_version",
+        default="{{cookiecutter.max_python_version}}",
         help="The Python version that will serve as the main working version used by the IDE.",
     )
     return parser
 
 
 def setup_venv(path: Path, python_version: str) -> None:
-    """Set up the provided cookiecutter-robust-python project's venv."""
+    """Set up the provided cookiecutter-robust-python project's venv and lockfiles."""
+    dependencies: list[str] = ["uv"]
     commands: list[list[str]] = [
-        ["uv", "lock"],
-        ["uv", "venv", ".venv"],
         ["uv", "python", "install", python_version],
         ["uv", "python", "pin", python_version],
-        ["uv", "sync", "--all-groups"],
+        ["uv", "venv", ".venv", "--python", python_version],
     ]
-    check_dependencies(path=path, dependencies=["uv"])
+{%- if cookiecutter.add_rust_extension %}
+    dependencies.append("cargo")
+    commands.append(["cargo", "generate-lockfile", "--manifest-path", "rust/Cargo.toml"])
+{%- endif %}
+    commands.extend(
+        [
+            ["uv", "lock"],
+            ["uv", "sync", "--all-groups"],
+        ]
+    )
+    check_dependencies(path=path, dependencies=dependencies)
 
     venv_path: Path = path / ".venv"
     if venv_path.exists():
         shutil.rmtree(venv_path, onerror=remove_readonly)
 
     for command in commands:
-        subprocess.run(command, cwd=path, capture_output=True)
+        subprocess.run(command, cwd=path, check=True)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@
 # ]
 # ///
 import itertools
+import os
 import subprocess
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -44,13 +45,13 @@ def update_demo(
     add_rust_extension: Annotated[bool, typer.Option("--add-rust-extension", "-r")] = False,
     min_python_version: Annotated[str, typer.Option("--min-python-version")] = "3.10",
     max_python_version: Annotated[str, typer.Option("--max-python-version")] = "3.14",
-    branch_override: Annotated[Optional[str], typer.Option("--branch-override")] = None
 ) -> None:
     """Runs precommit in a generated project and matches the template to the results."""
     demo_name: str = get_demo_name(add_rust_extension=add_rust_extension)
     demo_path: Path = demos_cache_folder / demo_name
 
     typer.secho(f"template:\n\tcurrent_branch: {get_current_branch()}\n\tcurrent_commit: {get_current_commit()}")
+    branch_override: Optional[str] = os.getenv("COOKIECUTTER_ROBUST_PYTHON__BRANCH_OVERRIDE", None)
     if branch_override is not None:
         typer.secho(f"Overriding current branch name for demo reference. Using '{branch_override}' instead.")
         desired_branch_name: str = branch_override
@@ -68,6 +69,7 @@ def update_demo(
             f"{demo_name} is already up to date with {desired_branch_name} at {last_update_commit}",
             fg=typer.colors.YELLOW
         )
+        raise typer.Exit(code=1001)
 
     if not is_ancestor(last_update_commit, template_commit):
         raise ValueError(
@@ -81,9 +83,9 @@ def update_demo(
         if get_current_branch() != desired_branch_name:
             git("checkout", "-b", desired_branch_name, DEMO.develop_branch)
 
-        uv("python", "pin", min_python_version)
-        uv("python", "install", min_python_version)
-        cruft.update(
+        uv("python", "pin", max_python_version)
+        uv("python", "install", max_python_version)
+        updated: bool = cruft.update(
             project_dir=demo_path,
             template_path=REPO_FOLDER,
             extra_context={
@@ -93,11 +95,19 @@ def update_demo(
                 "max_python_version": max_python_version
             },
         )
-        uv("lock")
+        if not updated:
+            raise RuntimeError(
+                f"cruft.update did not complete for {demo_name} at {demo_path}; aborting before commit and push."
+            )
+        uv("lock", "--upgrade")
         git("add", ".")
         git("commit", "-m", f"chore: {last_update_commit} -> {template_commit}", "--no-verify")
         git("push", "-u", "origin", desired_branch_name)
         if desired_branch_name != "develop":
+            pr_url: Optional[str] = _get_pr_url(branch=desired_branch_name)
+            if pr_url is not None:
+                typer.secho(f"PR already found at `{pr_url}`, skipping PR creation.")
+                return
             _create_demo_pr(demo_path=demo_path, branch=desired_branch_name, commit_start=last_update_commit)
 
 
@@ -147,12 +157,9 @@ def _validate_template_main_not_checked_out(branch: str) -> None:
 def _create_demo_pr(demo_path: Path, branch: str, commit_start: str) -> None:
     """Creates a PR to merge the given branch into develop."""
     gh("repo", "set-default", f"{DEMO.app_author}/{DEMO.app_name}")
-    search_results: subprocess.CompletedProcess = gh("pr", "list", "--state", "open", "--search", branch)
-
-    if search_results.returncode == 0:
-        url: str = _get_pr_url(branch=branch)
-        typer.secho(f"Skipping PR creation due to existing PR found for branch {branch} at {url}")
-        return
+    pr_url: Optional[str] = _get_pr_url(branch=branch)
+    if pr_url is not None:
+        raise ValueError(f"Attempting to create a PR that already exists at {pr_url}.")
 
     body: str = _get_demo_feature_pr_body(demo_path=demo_path, commit_start=commit_start)
 
@@ -164,15 +171,19 @@ def _create_demo_pr(demo_path: Path, branch: str, commit_start: str) -> None:
         "--repo": f"{DEMO.app_author}/{DEMO.app_name}",
     }
     gh("pr", "create", *itertools.chain.from_iterable(pr_kwargs.items()))
-    url: str = _get_pr_url(branch=branch)
+    url: Optional[str] = _get_pr_url(branch=branch)
+    if url is None:
+        raise ValueError(f"Unable to find url for the PR just created for branch {branch}.")
     typer.secho(f"Created PR for branch '{branch}' at '{url}'.")
 
 
-def _get_pr_url(branch: str) -> str:
+def _get_pr_url(branch: str) -> Optional[str]:
     """Returns the url of the current branch's PR."""
-    result: subprocess.CompletedProcess = gh("pr", "view", branch, "--json", "url", "--jq", ".url")
-    if result.returncode != 0:
-        raise ValueError(f"Failed to find a PR URL for branch {branch}.")
+    result: Optional[subprocess.CompletedProcess] = gh(
+        "pr", "view", branch, "--json", "url", "--jq", ".url", ignore_error=True
+    )
+    if result is None:
+        return None
     return result.stdout.strip()
 
 

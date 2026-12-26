@@ -1,0 +1,62 @@
+# .gitlab/ci/build-rust.yml
+# Active targets cover GitLab.com free-tier hosted runners (Linux x64, Linux ARM64, Windows x64).
+# Uncomment macOS targets below when paid/OSS or self-hosted macOS runners are enabled.
+
+build-rust-linux-x64:
+  stage: check
+  extends:
+    - .linux-x64-rust
+    - .development-rules
+  parallel:
+    matrix:
+      - TARGET:
+          - x86_64-unknown-linux-gnu
+          - x86_64-unknown-linux-musl
+  script:
+    - rustup target add "$TARGET"
+    - if [ "$TARGET" = "x86_64-unknown-linux-musl" ]; then apt-get update && apt-get install -y musl-tools; fi
+    - uv run --locked --only-group automation nox -s build-rust -- --target "$TARGET"
+
+build-rust-linux-arm64:
+  stage: check
+  extends:
+    - .linux-arm64-rust
+    - .development-rules
+  parallel:
+    matrix:
+      - TARGET:
+          - aarch64-unknown-linux-gnu
+          - aarch64-unknown-linux-musl
+  script:
+    - rustup target add "$TARGET"
+    - if [ "$TARGET" = "aarch64-unknown-linux-musl" ]; then apt-get update && apt-get install -y musl-tools; fi
+    - uv run --locked --only-group automation nox -s build-rust -- --target "$TARGET"
+
+build-rust-windows:
+  stage: check
+  extends:
+    - .windows-x64
+    - .development-rules
+  parallel:
+    matrix:
+      - TARGET:
+          - x86_64-pc-windows-msvc
+          - i686-pc-windows-msvc
+  script:
+    - rustup target add $env:TARGET
+    - uv run --locked --only-group automation nox -s build-rust -- --target $env:TARGET
+
+# Optional macOS Rust core compilation targets (uncomment when .macos-arm64 is enabled):
+# build-rust-macos:
+#   stage: check
+#   extends:
+#     - .macos-arm64
+#     - .development-rules
+#   parallel:
+#     matrix:
+#       - TARGET:
+#           - aarch64-apple-darwin
+#           - x86_64-apple-darwin
+#   script:
+#     - rustup target add "$TARGET"
+#     - uv run --locked --only-group automation nox -s build-rust -- --target "$TARGET"

@@ -1,8 +1,13 @@
 [tool.commitizen]
 tag_format = "v$version"
 version = "{{ cookiecutter.version }}"
-version_scheme = "pep440"
-version_provider = "pep621"
+version_scheme = "semver2"
+version_provider = "uv"
+{% if cookiecutter.add_rust_extension -%}
+version_files = [
+    "rust/Cargo.toml:version",
+]
+{% endif -%}
 
 # Set to true to allow bumping to 0.y.z from 0.(y-1).z when commit types normally trigger major bump.
 # Recommended for initial development phases before 1.0.0.
@@ -11,9 +16,4 @@ major_version_zero = true
 commit_msg_file = ".git/COMMIT_EDITMSG"
 retry_after_failure = true
 update_changelog_on_bump = true
-
-[tool.commitizen.github]
-release = true
-release_asset_path = "dist/*"
-release_asset_descriptions = { "*.tar.gz" = "Source distribution", "*.whl" = "Python Wheel" }
-base_url = "https://{{ cookiecutter.repository_host }}/{{ cookiecutter.repository_path }}"
+changelog_merge_prerelease = true

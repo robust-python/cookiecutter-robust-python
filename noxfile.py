@@ -70,6 +70,9 @@ UPDATE_DEMO_OPTIONS: tuple[str, ...] = (
 MERGE_DEMO_FEATURE_SCRIPT: Path = SCRIPTS_FOLDER / "merge-demo-feature.py"
 MERGE_DEMO_FEATURE_OPTIONS: tuple[str, ...] = GENERATE_DEMO_OPTIONS
 
+RELEASE_DEMO_SCRIPT: Path = SCRIPTS_FOLDER / "release-demo.py"
+RELEASE_DEMO_OPTIONS: tuple[str, ...] = GENERATE_DEMO_OPTIONS
+
 BUMP_VERSION_SCRIPT: Path = SCRIPTS_FOLDER / "bump-version.py"
 GET_RELEASE_NOTES_SCRIPT: Path = SCRIPTS_FOLDER / "get-release-notes.py"
 SETUP_RELEASE_SCRIPT: Path = SCRIPTS_FOLDER / "setup-release.py"
@@ -116,17 +119,6 @@ def generate_demo(session: Session) -> None:
     """Generates a project demo using the cookiecutter-robust-python template."""
     session.install("cookiecutter", "cruft", "platformdirs", "loguru", "python-dotenv", "typer")
     session.run("python", GENERATE_DEMO_SCRIPT, *GENERATE_DEMO_OPTIONS, *session.posargs)
-
-
-@nox.session(python=False, name="clear-cache")
-def clear_cache(session: Session) -> None:
-    """Clear the cache of generated project demos.
-
-    Not commonly used, but sometimes permissions might get messed up if exiting mid-build and such.
-    """
-    session.log("Clearing cache of generated project demos...")
-    shutil.rmtree(DEMOS_CACHE_FOLDER, ignore_errors=True)
-    session.log("Cache cleared.")
 
 
 @nox.session(python=DEFAULT_TEMPLATE_PYTHON_VERSION)
@@ -204,7 +196,7 @@ def update_demo(session: Session, demo: RepoMetadata) -> None:
         args.extend(session.posargs)
 
     demo_env: dict[str, Any] = {f"ROBUST_DEMO__{key.upper()}": value for key, value in asdict(demo).items()}
-    session.install_and_run_script(UPDATE_DEMO_SCRIPT, *args, env=demo_env)
+    session.install_and_run_script(UPDATE_DEMO_SCRIPT, *args, env=demo_env, success_codes=[0, 1001])
 
 
 @nox.parametrize(
@@ -226,6 +218,24 @@ def merge_demo_feature(session: Session, demo: RepoMetadata) -> None:
 
     demo_env: dict[str, Any] = {f"ROBUST_DEMO__{key.upper()}": value for key, value in asdict(demo).items()}
     session.install_and_run_script(MERGE_DEMO_FEATURE_SCRIPT, *args, env=demo_env)
+
+
+@nox.parametrize(
+    arg_names="demo",
+    arg_values_list=[PYTHON_DEMO, MATURIN_DEMO],
+    ids=["robust-python-demo", "robust-maturin-demo"]
+)
+@nox.session(python=DEFAULT_TEMPLATE_PYTHON_VERSION, name="release-demo")
+def release_demo(session: Session, demo: RepoMetadata) -> None:
+    """Automates the release process for demo projects."""
+    args: list[str] = [*RELEASE_DEMO_OPTIONS]
+    if session.posargs:
+        args = [*session.posargs, *args]
+    if "maturin" in demo.app_name:
+        args.append("--add-rust-extension")
+
+    demo_env: dict[str, Any] = {f"ROBUST_DEMO__{key.upper()}": value for key, value in asdict(demo).items()}
+    session.install_and_run_script(RELEASE_DEMO_SCRIPT, *args, env=demo_env)
 
 
 @nox.session(python=DEFAULT_TEMPLATE_PYTHON_VERSION, name="setup-release")

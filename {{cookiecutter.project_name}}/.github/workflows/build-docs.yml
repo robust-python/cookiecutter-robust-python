@@ -5,50 +5,55 @@ name: Build Documentation
 
 on:
   pull_request:
-    paths:
-      - "docs/**"
-      - "src/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - ".github/workflows/build-docs.yml"
-      - ".ruff.toml" # Affects docstrings via linting
-      - "pyrightconfig.json" # Basedpyright config - affects type hints in docs
-
   push:
     branches:
       - main
-      - master
-    paths:
-      - "docs/**"
-      - "src/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - ".github/workflows/build-docs.yml"
-
+      - develop
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-docs-{{ "${{ github.event.pull_request.number || github.ref }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
 
 jobs:
   build-docs:
-    name: Run Documentation Build Check
-    runs-on: ubuntu-latest
-
+    name: Build Documentation
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+{%- if cookiecutter.add_rust_extension %}
 
-      - name: Install uv
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust/"
+          key: docs-py{{ cookiecutter.max_python_version }}
+{%- endif %}
+
+      - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version-file: ".github/workflows/.python-version"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
       - name: Build documentation
-        run: uvx nox -s build-docs
+        run: uv run --locked --only-group automation nox -s build-docs
 
-      - name: Upload documentation (HTML) Artifact
+      - name: Upload documentation artifact
         uses: actions/upload-artifact@v4
         with:
-          name: html-docs
+          name: docs-html
           path: docs/_build/html/
+          retention-days: 7
+          if-no-files-found: error

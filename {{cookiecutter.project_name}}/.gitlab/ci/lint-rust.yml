@@ -1,0 +1,11 @@
+# .gitlab/ci/lint-rust.yml
+
+lint-rust:
+  stage: check
+  extends:
+    - .linux-x64-rust
+    - .development-rules
+  script:
+    - rustup component add rustfmt clippy
+    - uv run --locked --only-group automation nox -s format-rust -- --check
+    - uv run --locked --only-group automation nox -s lint-rust

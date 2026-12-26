@@ -3,6 +3,7 @@
 # dependencies = [
 #    "cookiecutter",
 #    "cruft",
+#    "loguru",
 #    "python-dotenv",
 #    "typer",
 # ]
@@ -15,7 +16,6 @@ from typing import Annotated
 
 import typer
 from cookiecutter.utils import work_in
-from loguru import logger
 
 from util import get_current_branch
 from util import get_demo_name
@@ -44,16 +44,16 @@ def release_demo(
         git("checkout", DEMO.develop_branch)
         try:
             nox("setup-release", "--", "MINOR")
-            logger.success(f"Successfully created release {demo_name}")
+            typer.secho(f"Successfully created release {demo_name}", fg="green")
             gh("repo", "set-default", DEMO.app_author, DEMO.app_name)
 
         except subprocess.CalledProcessError as error:
-            logger.warning(f"Failed to setup release: {error}")
+            typer.secho(f"Failed to setup release: {error}", fg="yellow")
             _rollback_failed_release()
             raise error
 
         git("push", "-u")
-        _create_demo_pr()
+        _create_demo_release_pr()
 
 
 def _rollback_failed_release() -> None:
@@ -67,7 +67,7 @@ def _rollback_failed_release() -> None:
     git("branch", "-D", starting_demo_branch)
 
 
-def _create_demo_pr() -> None:
+def _create_demo_release_pr() -> None:
     """Creates a pull request to merge the demo's feature branch into ."""
     current_branch: str = get_current_branch()
     if not current_branch.startswith("release/"):
@@ -81,7 +81,7 @@ def _create_demo_pr() -> None:
         "--assignee": "@me",
         "--base": "main",
     }
-    command: list[str] = ["gh", "pr", "create", *itertools.chain(pr_kwargs.items())]
+    command: list[str] = ["gh", "pr", "create", *itertools.chain.from_iterable(pr_kwargs.items())]
     subprocess.run(command, check=True)
 
 
@@ -89,7 +89,7 @@ def __get_demo_release_notes() -> str:
     """Returns the release notes for the demo."""
     temp_folder: Path = Path(tempfile.mkdtemp()).resolve()
     notes_path: Path = temp_folder / "body.md"
-    command: list[str] = ["uv", "run", "./scripts/get-release-notes.py", notes_path]
+    command: list[str | Path] = ["uv", "run", "./scripts/get-release-notes.py", notes_path]
     subprocess.run(command, check=True)
 
     notes_contents: str = notes_path.read_text()

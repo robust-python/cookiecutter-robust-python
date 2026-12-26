@@ -1,0 +1,9 @@
+# .gitlab/ci/security-rust.yml
+
+audit-rust:
+  stage: check
+  extends:
+    - .linux-x64-rust
+    - .security-audit-rules
+  script:
+    - uv run --locked --only-group automation nox -s audit-rust

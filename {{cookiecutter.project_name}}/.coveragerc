@@ -1,6 +1,7 @@
 [paths]
 source =
     src
+    */src
     */site-packages
 tests =
     tests

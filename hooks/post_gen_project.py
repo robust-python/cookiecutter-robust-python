@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 """Cookiecutter hook that runs after template generation."""
+
 import json
 import shutil
 import stat
@@ -10,10 +11,18 @@ from typing import Callable
 
 REMOVE_PATHS: list[str] = [
     "{% if not cookiecutter.add_rust_extension %}rust{% endif %}",
+    "{% if not cookiecutter.add_rust_extension %}src/{{cookiecutter.package_name}}/_native.pyi{% endif %}",
+    "{% if not cookiecutter.add_rust_extension %}scripts/release_tools/rust.py{% endif %}",
     "{% if not cookiecutter.add_rust_extension %}.github/workflows/lint-rust.yml{% endif %}",
     "{% if not cookiecutter.add_rust_extension %}.github/workflows/build-rust.yml{% endif %}",
     "{% if not cookiecutter.add_rust_extension %}.github/workflows/test-rust.yml{% endif %}",
+    "{% if not cookiecutter.add_rust_extension %}.github/workflows/security-rust.yml{% endif %}",
+    "{% if not cookiecutter.add_rust_extension %}.gitlab/ci/lint-rust.yml{% endif %}",
+    "{% if not cookiecutter.add_rust_extension %}.gitlab/ci/build-rust.yml{% endif %}",
+    "{% if not cookiecutter.add_rust_extension %}.gitlab/ci/test-rust.yml{% endif %}",
+    "{% if not cookiecutter.add_rust_extension %}.gitlab/ci/security-rust.yml{% endif %}",
     "{% if cookiecutter.repository_provider != 'github' %}.github{% endif %}",
+    "{% if cookiecutter.repository_provider != 'gitlab' %}.gitlab{% endif %}",
     "{% if cookiecutter.repository_provider != 'gitlab' %}.gitlab-ci.yml{% endif %}",
     "{% if cookiecutter.repository_provider != 'bitbucket' %}bitbucket-pipelines.yml{% endif %}",
 ]

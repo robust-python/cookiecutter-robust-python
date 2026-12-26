@@ -5,43 +5,39 @@ name: Lint Python Code
 
 on:
   pull_request:
-    paths:
-      - "src/**/*.py"
-      - "tests/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - ".ruff.toml"
-      - ".github/workflows/lint-python.yml"
   push:
     branches:
       - main
-      - master
-    paths:
-      - "src/**/*.py"
-      - "tests/**/*.py"
-      - "noxfile.py"
-      - "pyproject.toml"
-      - ".ruff.toml"
-      - ".github/workflows/lint-python.yml"
-
+      - develop
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-python-{{ "${{ github.event.pull_request.number || github.ref }}" }}
+  cancel-in-progress: {{ "${{ github.event_name == 'pull_request' }}" }}
 
 jobs:
   lint-python:
-    name: Run Python Linting Checks
-    runs-on: ubuntu-latest
-
+    name: Lint Python
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version-file: ".github/workflows/.python-version"
+          python-version: "{{ cookiecutter.max_python_version }}"
 
-      - name: Run Python quality checks
-        run: uvx nox -t quality
+      - name: Check Python formatting
+        run: uv run --locked --only-group automation nox -s format-python -- --check
+
+      - name: Run Python linter
+        run: uv run --locked --only-group automation nox -s lint-python

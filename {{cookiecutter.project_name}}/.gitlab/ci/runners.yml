@@ -1,0 +1,145 @@
+# .gitlab/ci/runners.yml
+# Shared runner templates, caches, and event rule templates.
+
+.development-rules:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop")
+    - if: $CI_PIPELINE_SOURCE == "web" && $PIPELINE_TASK != "security" && $PIPELINE_TASK != "release-review"
+
+.security-audit-rules:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop")
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $PIPELINE_TASK == "security"
+    - if: $CI_PIPELINE_SOURCE == "web" && $PIPELINE_TASK != "release-review"
+
+.release-review-and-tag-rules:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^(release|hotfix)\//
+    - if: $CI_PIPELINE_SOURCE == "web" && $PIPELINE_TASK == "release-review"
+
+.uv-cache-linux-x64:
+  cache:
+    key:
+      prefix: linux-x64
+      files:
+        - pyproject.toml
+        - uv.lock
+    paths:
+      - .uv-cache
+
+.uv-cache-linux-arm64:
+  cache:
+    key:
+      prefix: linux-arm64
+      files:
+        - pyproject.toml
+        - uv.lock
+    paths:
+      - .uv-cache
+
+.uv-cache-windows-x64:
+  cache:
+    key:
+      prefix: windows-x64
+      files:
+        - pyproject.toml
+        - uv.lock
+    paths:
+      - .uv-cache
+
+.linux-x64:
+  tags:
+    - saas-linux-small-amd64
+  image: ghcr.io/astral-sh/uv:python{{ cookiecutter.max_python_version }}-bookworm
+  extends:
+    - .uv-cache-linux-x64
+
+.linux-arm64:
+  tags:
+    - saas-linux-small-arm64
+  image: ghcr.io/astral-sh/uv:python{{ cookiecutter.max_python_version }}-bookworm
+  extends:
+    - .uv-cache-linux-arm64
+{%- if cookiecutter.add_rust_extension %}
+
+.linux-x64-rust:
+  tags:
+    - saas-linux-small-amd64
+  image: rust:bookworm
+  extends:
+    - .uv-cache-linux-x64
+  before_script:
+    - curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    - uv python install "{{ cookiecutter.max_python_version }}"
+
+.linux-arm64-rust:
+  tags:
+    - saas-linux-small-arm64
+  image: rust:bookworm
+  extends:
+    - .uv-cache-linux-arm64
+  before_script:
+    - curl -LsSf https://astral.sh/uv/install.sh | sh
+    - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+
+.windows-x64:
+  tags:
+    - saas-windows-medium-amd64
+  extends:
+    - .uv-cache-windows-x64
+  before_script:
+{%- if cookiecutter.add_rust_extension %}
+    - $rustupInit = Join-Path $env:TEMP "rustup-init.exe"
+    - Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile $rustupInit
+    - '& $rustupInit -y --profile minimal'
+{%- endif %}
+    - Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
+    - $env:PATH = "$env:USERPROFILE\.local\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
+    - uv python install "{{ cookiecutter.max_python_version }}"
+
+# Optional paid/OSS hosted macOS ARM64 runner (uncomment when enabled on your GitLab plan):
+# .macos-arm64:
+#   tags:
+#     - saas-macos-medium-m1
+#   image: macos-26-xcode-26
+#   cache:
+#     key:
+#       prefix: macos-arm64
+#       files:
+#         - pyproject.toml
+#         - uv.lock
+#     paths:
+#       - .uv-cache
+#   before_script:
+{%- if cookiecutter.add_rust_extension %}
+#     - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+{%- endif %}
+#     - curl -LsSf https://astral.sh/uv/install.sh | sh
+#     - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+#     - uv python install "{{ cookiecutter.max_python_version }}"
+
+# Optional self-hosted macOS Intel runner (uncomment when registered on your project):
+# .macos-x64:
+#   tags:
+#     - macos-x86-64
+#   cache:
+#     key:
+#       prefix: macos-x64
+#       files:
+#         - pyproject.toml
+#         - uv.lock
+#     paths:
+#       - .uv-cache
+#   before_script:
+{%- if cookiecutter.add_rust_extension %}
+#     - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+{%- endif %}
+#     - curl -LsSf https://astral.sh/uv/install.sh | sh
+#     - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+#     - uv python install "{{ cookiecutter.max_python_version }}"

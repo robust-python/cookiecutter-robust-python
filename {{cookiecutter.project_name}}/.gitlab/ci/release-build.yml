@@ -1,0 +1,288 @@
+# .gitlab/ci/release-build.yml
+# Builds Python distributions, optional Rust crate archive, release notes, and verified bundle.
+
+.release-build-rules:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v/
+      needs: [release-check-tag]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^(release|hotfix)\//
+      needs: [release-check]
+    - if: $CI_PIPELINE_SOURCE == "web" && $PIPELINE_TASK == "release-review"
+      needs: [release-check]
+
+release-notes:
+  stage: build
+  extends:
+    - .linux-x64
+    - .release-build-rules
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - git fetch --tags
+    - if [ -n "$CI_COMMIT_TAG" ]; then uv run --locked --only-group automation nox -s release-notes -- "$CI_COMMIT_TAG" release-notes.md; else uv run --locked --only-group automation nox -s release-notes; fi
+  artifacts:
+    paths:
+      - release-notes.md
+    expire_in: 14 days
+
+build-python-sdist:
+  stage: build
+  extends:
+{%- if cookiecutter.add_rust_extension %}
+    - .linux-x64-rust
+{%- else %}
+    - .linux-x64
+{%- endif %}
+    - .release-build-rules
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv python install "{{ cookiecutter.min_python_version }}"
+    - uv run --locked --only-group automation nox -s build-python-sdist -- --out-dir dist/sdist
+  artifacts:
+    paths:
+      - dist/sdist/*.tar.gz
+    expire_in: 14 days
+{%- if not cookiecutter.add_rust_extension %}
+
+build-python-wheel:
+  stage: build
+  extends:
+    - .linux-x64
+    - .release-build-rules
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}" --python "{{ cookiecutter.max_python_version }}"
+  artifacts:
+    paths:
+      - dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}/*.whl
+    expire_in: 14 days
+{%- else %}
+
+build-python-wheel-linux-x64:
+  stage: build
+  extends:
+    - .linux-x64-rust
+    - .release-build-rules
+  variables:
+    GIT_DEPTH: "0"
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv python install "{{ cookiecutter.min_python_version }}"
+{%- if cookiecutter.min_python_version != cookiecutter.max_python_version %}
+    - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/linux-x64-abi3 --python "{{ cookiecutter.min_python_version }}" --target x86_64-unknown-linux-gnu
+{%- else %}
+  parallel:
+    matrix:
+      - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv python install "$PYTHON_VERSION"
+    - CASE_ID="linux-x64-py$(printf '%s' "$PYTHON_VERSION" | tr -d '.')"
+    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/$CASE_ID" --python "$PYTHON_VERSION" --target x86_64-unknown-linux-gnu
+{%- endif %}
+  artifacts:
+    paths:
+      - dist/wheels/
+    expire_in: 14 days
+
+build-python-wheel-linux-arm64:
+  stage: build
+  extends:
+    - .linux-arm64-rust
+    - .release-build-rules
+  variables:
+    GIT_DEPTH: "0"
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv python install "{{ cookiecutter.min_python_version }}"
+{%- if cookiecutter.min_python_version != cookiecutter.max_python_version %}
+    - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/linux-arm64-abi3 --python "{{ cookiecutter.min_python_version }}" --target aarch64-unknown-linux-gnu
+{%- else %}
+  parallel:
+    matrix:
+      - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv python install "$PYTHON_VERSION"
+    - CASE_ID="linux-arm64-py$(printf '%s' "$PYTHON_VERSION" | tr -d '.')"
+    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/$CASE_ID" --python "$PYTHON_VERSION" --target aarch64-unknown-linux-gnu
+{%- endif %}
+  artifacts:
+    paths:
+      - dist/wheels/
+    expire_in: 14 days
+
+build-python-wheel-windows-x64:
+  stage: build
+  extends:
+    - .windows-x64
+    - .release-build-rules
+  variables:
+    GIT_DEPTH: "0"
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
+  script:
+    - $releaseSha = if ($env:CI_MERGE_REQUEST_SOURCE_BRANCH_SHA) { $env:CI_MERGE_REQUEST_SOURCE_BRANCH_SHA } else { $env:CI_COMMIT_SHA }
+    - git checkout --detach $releaseSha
+    - uv python install "{{ cookiecutter.min_python_version }}"
+{%- if cookiecutter.min_python_version != cookiecutter.max_python_version %}
+    - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/windows-x64-abi3 --python "{{ cookiecutter.min_python_version }}" --target x86_64-pc-windows-msvc
+{%- else %}
+  parallel:
+    matrix:
+      - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+  script:
+    - $releaseSha = if ($env:CI_MERGE_REQUEST_SOURCE_BRANCH_SHA) { $env:CI_MERGE_REQUEST_SOURCE_BRANCH_SHA } else { $env:CI_COMMIT_SHA }
+    - git checkout --detach $releaseSha
+    - uv python install $env:PYTHON_VERSION
+    - $caseId = "windows-x64-py" + ($env:PYTHON_VERSION -replace '\.', '')
+    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/$caseId" --python $env:PYTHON_VERSION --target x86_64-pc-windows-msvc
+{%- endif %}
+  artifacts:
+    paths:
+      - dist/wheels/
+    expire_in: 14 days
+
+# Optional paid/OSS hosted macOS ARM64 wheel job (also add to release-bundle needs & expected cases):
+# build-python-wheel-macos-arm64:
+#   stage: build
+#   extends:
+#     - .macos-arm64
+#     - .release-build-rules
+#   variables:
+#     GIT_DEPTH: "0"
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
+#   script:
+#     - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+#     - git checkout --detach "$RELEASE_SHA"
+#     - uv python install "{{ cookiecutter.min_python_version }}"
+{%- if cookiecutter.min_python_version != cookiecutter.max_python_version %}
+#     - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+#     - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/macos-arm64-abi3 --python "{{ cookiecutter.min_python_version }}" --target aarch64-apple-darwin
+{%- else %}
+#   parallel:
+#     matrix:
+#       - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+#   script:
+#     - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+#     - git checkout --detach "$RELEASE_SHA"
+#     - uv python install "$PYTHON_VERSION"
+#     - CASE_ID="macos-arm64-py$(printf '%s' "$PYTHON_VERSION" | tr -d '.')"
+#     - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/$CASE_ID" --python "$PYTHON_VERSION" --target aarch64-apple-darwin
+{%- endif %}
+#   artifacts:
+#     paths:
+#       - dist/wheels/
+#     expire_in: 14 days
+
+# Optional self-hosted macOS Intel wheel job (also add to release-bundle needs & expected cases):
+# build-python-wheel-macos-x64:
+#   stage: build
+#   extends:
+#     - .macos-x64
+#     - .release-build-rules
+#   variables:
+#     GIT_DEPTH: "0"
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
+#   script:
+#     - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+#     - git checkout --detach "$RELEASE_SHA"
+#     - uv python install "{{ cookiecutter.min_python_version }}"
+{%- if cookiecutter.min_python_version != cookiecutter.max_python_version %}
+#     - uv python install "{{ cookiecutter.max_python_version }}"
+{%- endif %}
+#     - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/macos-x64-abi3 --python "{{ cookiecutter.min_python_version }}" --target x86_64-apple-darwin
+{%- else %}
+#   parallel:
+#     matrix:
+#       - PYTHON_VERSION: {{ cookiecutter.python_versions | replace("'", '"') }}
+#   script:
+#     - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+#     - git checkout --detach "$RELEASE_SHA"
+#     - uv python install "$PYTHON_VERSION"
+#     - CASE_ID="macos-x64-py$(printf '%s' "$PYTHON_VERSION" | tr -d '.')"
+#     - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/$CASE_ID" --python "$PYTHON_VERSION" --target x86_64-apple-darwin
+{%- endif %}
+#   artifacts:
+#     paths:
+#       - dist/wheels/
+#     expire_in: 14 days
+{%- endif %}
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+
+package-rust:
+  stage: build
+  extends:
+    - .linux-x64-rust
+    - .release-build-rules
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv run --locked --only-group automation nox -s package-rust
+  artifacts:
+    paths:
+      - rust/target/package/*.crate
+    expire_in: 14 days
+{%- endif %}
+
+release-bundle:
+  stage: bundle
+  extends:
+    - .linux-x64
+    - .release-review-and-tag-rules
+  variables:
+    GIT_DEPTH: "0"
+  needs:
+    - job: build-python-sdist
+      artifacts: true
+{%- if not cookiecutter.add_rust_extension %}
+    - job: build-python-wheel
+      artifacts: true
+{%- else %}
+    - job: build-python-wheel-linux-x64
+      artifacts: true
+    - job: build-python-wheel-linux-arm64
+      artifacts: true
+    - job: build-python-wheel-windows-x64
+      artifacts: true
+    # - job: build-python-wheel-macos-arm64
+    #   artifacts: true
+    # - job: build-python-wheel-macos-x64
+    #   artifacts: true
+{%- endif %}
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+{%- if not cookiecutter.add_rust_extension %}
+    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$RELEASE_SHA" --expected-case python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
+{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$RELEASE_SHA" --expected-case linux-x64-abi3 --expected-case linux-arm64-abi3 --expected-case windows-x64-abi3
+{%- else %}
+    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$RELEASE_SHA"{% for version in cookiecutter.python_versions %}{% for platform in ['linux-x64', 'linux-arm64', 'windows-x64'] %} --expected-case {{ platform }}-py{{ version.replace('.', '') }}{% endfor %}{% endfor %}
+{%- endif %}
+  artifacts:
+    paths:
+      - release-bundle/
+    expire_in: 14 days

@@ -1,0 +1,17 @@
+# .gitlab/ci/security-python.yml
+
+security-python-source:
+  stage: check
+  extends:
+    - .linux-x64
+    - .development-rules
+  script:
+    - uv run --locked --only-group automation nox -s security-python
+
+audit-python:
+  stage: check
+  extends:
+    - .linux-x64
+    - .security-audit-rules
+  script:
+    - uv run --locked --only-group automation nox -s audit-python

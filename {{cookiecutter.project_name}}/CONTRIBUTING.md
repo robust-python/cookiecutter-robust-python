@@ -55,12 +55,12 @@ We welcome pull requests! For significant changes, it's best to open an issue fi
 3. **Set up pre-commit hooks:**
 
    ```bash
-   uvx nox -s pre-commit -- install
+   uv run --locked --only-group automation nox -s pre-commit -- install
    ```
 
 4. **Verify your setup:**
    ```bash
-   uvx nox -l  # List available development tasks
+   uv run --locked --only-group automation nox -l  # List available development tasks
    ```
 
 ## Development Workflow
@@ -80,39 +80,37 @@ We welcome pull requests! For significant changes, it's best to open an issue fi
 3. **Test your changes:**
 
    ```bash
-   # Run the full test suite
-   uvx nox -s tests-python
+   # Run all configured test suites and combined coverage
+   uv run --locked --only-group automation nox -s test
 
    # Run tests for a specific Python version
-   uvx nox -s tests-python-{{ cookiecutter.max_python_version.replace('.', '') }}
+   uv run --locked --only-group automation nox -s test-python-{{ cookiecutter.max_python_version }}
 
    # Run a specific test file
-   uvx nox -s tests-python -- tests/unit_tests/test_specific.py
+   uv run --locked --only-group automation nox -s test-python-{{ cookiecutter.max_python_version }} -- tests/unit_tests/test_specific.py
    ```
 
 4. **Check code quality:**
 
    ```bash
    # Format code
-   uvx nox -s format-python
+   uv run --locked --only-group automation nox -s format
 
    # Lint code
-   uvx nox -s lint-python
+   uv run --locked --only-group automation nox -s lint
 
-   # Type check
-   uvx nox -s typecheck
+   # Type check across all configured Python versions
+   uv run --locked --only-group automation nox -s typecheck
 
-   # Security checks
-   uvx nox -s security-python
-
-   # Or run all checks at once
-   uvx nox -t ci
+   # Security and dependency audits
+   uv run --locked --only-group automation nox -s security-python
+   uv run --locked --only-group automation nox -s audit
    ```
 
 5. **Update documentation if needed:**
    ```bash
    # Build docs locally
-   uvx nox -s build-docs
+   uv run --locked --only-group automation nox -s build-docs
    ```
 
 ### Coding Standards
@@ -132,7 +130,7 @@ This project follows these standards:
   - `tests/unit_tests/` - Fast, isolated unit tests
   - `tests/integration_tests/` - Tests that involve multiple components
   - `tests/acceptance_tests/` - End-to-end behavior tests
-- Aim for good test coverage (check with `uvx nox -s coverage`)
+- Aim for full combined test coverage (check with `uv run --locked --only-group automation nox -s test` or `nox -s coverage`)
 - Use descriptive test names and docstrings
 - Mock external dependencies appropriately
 
@@ -166,24 +164,30 @@ Common Nox sessions for development:
 
 ```bash
 # Code quality
-uvx nox -s format-python    # Format with Ruff
-uvx nox -s lint-python      # Lint with Ruff
-uvx nox -s typecheck        # Type check with Basedpyright
-uvx nox -s security-python  # Security checks
+uv run --locked --only-group automation nox -s format           # Format with Ruff{% if cookiecutter.add_rust_extension %} and rustfmt{% endif %}
+uv run --locked --only-group automation nox -s lint             # Lint with Ruff{% if cookiecutter.add_rust_extension %} and Clippy{% endif %}
+uv run --locked --only-group automation nox -s typecheck        # Type check across all Python versions{% if cookiecutter.add_rust_extension %} and Rust{% endif %}
+uv run --locked --only-group automation nox -s security-python  # Static security checks (Bandit)
+uv run --locked --only-group automation nox -s audit            # Dependency vulnerability audits
 
-# Testing
-uvx nox -s tests-python     # Run full test suite
-uvx nox -s coverage         # Generate coverage report
+# Testing and coverage
+uv run --locked --only-group automation nox -s test             # Run all test suites + combined coverage
+uv run --locked --only-group automation nox -s coverage         # Combine existing test-python coverage data
 
-# Documentation
-uvx nox -s build-docs       # Build documentation
-
-# Building
-uvx nox -s build-python     # Build package
-
-# Run everything CI runs
-uvx nox -t ci               # All CI checks
+# Documentation and building
+uv run --locked --only-group automation nox -s build-docs       # Build Sphinx documentation
+uv run --locked --only-group automation nox -s build            # Build distributions{% if cookiecutter.add_rust_extension %} and Rust core{% endif %}
 ```
+
+## Maintainer Releases
+
+{% if cookiecutter.repository_provider == 'github' -%}
+Maintainers prepare releases locally and publish them from annotated `v*` tags through protected GitHub Actions environments.
+{%- elif cookiecutter.repository_provider == 'gitlab' -%}
+Maintainers prepare releases locally and publish them from annotated `v*` tags through protected GitLab CI environments.
+{%- else -%}
+Maintainers prepare releases locally and publish them from annotated `v*` tags through protected Bitbucket Pipelines Deployments.
+{%- endif %} See the [release procedure][release-procedure] before you create a `release/*` or `hotfix/*` branch. Do not publish registry files from a pull-request workflow.
 
 ## Getting Help
 
@@ -199,6 +203,7 @@ Contributors will be recognized in our release notes and documentation. Thank yo
 
 _This project was generated from the [cookiecutter-robust-python][cookiecutter-robust-python] template._
 
+<!-- github-only -->
 <!-- Reference Links -->
 
 [code-of-conduct]: CODE_OF_CONDUCT.md
@@ -212,3 +217,4 @@ _This project was generated from the [cookiecutter-robust-python][cookiecutter-r
 [conventional-commits]: https://www.conventionalcommits.org/
 [pytest-documentation]: https://docs.pytest.org/
 [cookiecutter-robust-python]: https://github.com/robust-python/cookiecutter-robust-python
+[release-procedure]: docs/releasing.md

@@ -1,0 +1,17 @@
+# .gitlab/ci/build-docs.yml
+
+build-docs:
+  stage: check
+  extends:
+{%- if cookiecutter.add_rust_extension %}
+    - .linux-x64-rust
+{%- else %}
+    - .linux-x64
+{%- endif %}
+    - .development-rules
+  script:
+    - uv run --locked --only-group automation nox -s build-docs
+  artifacts:
+    paths:
+      - docs/_build/html/
+    expire_in: 7 days

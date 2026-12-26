@@ -1,0 +1,248 @@
+# .github/workflows/release-publish.yml
+# Tag-triggered build, verification, publication (stable tags), and GitHub Release.
+
+name: Publish Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-publish-{{ "${{ github.ref_name }}" }}
+  cancel-in-progress: false
+
+jobs:
+  release-check-tag:
+    name: Validate Annotated Release Tag
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+{%- if cookiecutter.add_rust_extension %}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+{%- endif %}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Validate release metadata and locks
+        run: uv run --locked --only-group automation nox -s release-check -- --expected-sha "{{ "${{ github.sha }}" }}"
+
+      - name: Fetch main release ancestry
+        run: git fetch origin main:refs/remotes/origin/main --tags
+
+      - name: Validate the annotated tag
+        run: uv run --locked --only-group automation nox -s release-check-tag -- "{{ "${{ github.ref_name }}" }}" --expected-sha "{{ "${{ github.sha }}" }}"
+
+  build:
+    name: Build and Bundle Release Artifacts
+    needs: release-check-tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: {{ "${{ github.sha }}" }}
+      artifact-prefix: release
+
+  release-notes:
+    name: Render Release Notes
+    needs: release-check-tag
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Render release notes
+        run: uv run --locked --only-group automation nox -s release-notes -- "{{ "${{ github.ref_name }}" }}" release-notes.md
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 14
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+
+  check-rust-semver:
+    name: Check Public Rust API Compatibility
+    needs: release-check-tag
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust/"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Check public Rust SemVer compatibility
+        run: uv run --locked --only-group automation nox -s check-rust-semver
+{%- endif %}
+
+  publish-python:
+    name: Publish Python Distributions to PyPI
+    if: {{ "${{ !contains(github.ref_name, '-rc.') }}" }}
+    needs:
+      - release-check-tag
+      - build
+      - release-notes
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+      - check-rust-semver
+{%- endif %}
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Download verified release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: release-bundle
+
+      - name: Publish verified Python distributions to PyPI
+        run: uv run --locked --only-group automation nox -s publish-python -- --index pypi --trusted-publishing always release-bundle/python/*
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+
+  publish-rust:
+    name: Publish Rust Core Crate to crates.io
+    if: {{ "${{ !contains(github.ref_name, '-rc.') }}" }}
+    needs:
+      - release-check-tag
+      - build
+      - release-notes
+      - check-rust-semver
+    runs-on: ubuntu-24.04
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "{{ cookiecutter.max_python_version }}"
+
+      - name: Authenticate with crates.io
+        id: crates-auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish reusable Rust core crate
+        env:
+          CARGO_REGISTRY_TOKEN: {{ "${{ steps.crates-auth.outputs.token }}" }}
+        run: uv run --locked --only-group automation nox -s publish-rust
+{%- endif %}
+
+  release-page:
+    name: Create GitHub Release
+    needs:
+      - release-check-tag
+      - build
+      - release-notes
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+      - check-rust-semver
+{%- endif %}
+      - publish-python
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+      - publish-rust
+    if: {{ "${{ always() && !cancelled() && needs.release-check-tag.result == 'success' && needs.build.result == 'success' && needs.release-notes.result == 'success' && needs.check-rust-semver.result == 'success' && (needs.publish-python.result == 'success' || (contains(github.ref_name, '-rc.') && needs.publish-python.result == 'skipped')) && (needs.publish-rust.result == 'success' || (contains(github.ref_name, '-rc.') && needs.publish-rust.result == 'skipped')) }}" }}
+{%- else %}
+    if: {{ "${{ always() && !cancelled() && needs.release-check-tag.result == 'success' && needs.build.result == 'success' && needs.release-notes.result == 'success' && (needs.publish-python.result == 'success' || (contains(github.ref_name, '-rc.') && needs.publish-python.result == 'skipped')) }}" }}
+{%- endif %}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download verified release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: release-bundle
+
+      - name: Download rendered release notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: .
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: {{ "${{ github.token }}" }}
+        run: gh release create "{{ "${{ github.ref_name }}" }}" {{ "${{ contains(github.ref_name, '-rc.') && '--prerelease' || '' }}" }} --verify-tag --title "{{ "${{ github.ref_name }}" }}" --notes-file release-notes.md release-bundle/python/* release-bundle/SHA256SUMS

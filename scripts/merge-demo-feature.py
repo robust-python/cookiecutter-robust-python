@@ -39,13 +39,16 @@ def merge_demo_feature(
     demo_path: Path = demos_cache_folder / demo_name
     branch: str = branch if branch is not None else get_current_branch()
 
+    if branch == "":
+        raise ValueError("Branch name provided was an empty string. Check that CICD is properly passing through.")
+
     with work_in(demo_path):
         pr_number_query: subprocess.CompletedProcess = gh(
             "pr", "list", "--head", branch, "--base", DEMO.develop_branch, "--json", "number", "--jq", ".[0].number"
         )
         pr_number: str = pr_number_query.stdout.strip()
         if pr_number == "":
-            raise ValueError("Failed to find an existing PR from {} to {DEMO.develop_branch}")
+            raise ValueError(f"Failed to find an existing PR from {branch} to {DEMO.develop_branch}")
 
         gh("pr", "merge", pr_number, "--auto", "--delete-branch", "--merge")
 

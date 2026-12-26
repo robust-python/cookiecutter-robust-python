@@ -1,0 +1,10 @@
+# .gitlab/ci/lint-python.yml
+
+lint-python:
+  stage: check
+  extends:
+    - .linux-x64
+    - .development-rules
+  script:
+    - uv run --locked --only-group automation nox -s format-python -- --check
+    - uv run --locked --only-group automation nox -s lint-python

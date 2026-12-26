@@ -49,6 +49,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust/"
+          key: {{ "${{ matrix.case }}" }}
 {%- endif %}
 
       - name: Set up uv

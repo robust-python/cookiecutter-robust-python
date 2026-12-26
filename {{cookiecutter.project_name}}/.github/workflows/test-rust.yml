@@ -35,7 +35,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust/"
-          key: msrv-{{ cookiecutter.rust_version }}
+          key: msrv-{{ cookiecutter.rust_version }}-py{{ cookiecutter.max_python_version }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
@@ -74,6 +74,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust/"
+          key: py{{ cookiecutter.max_python_version }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6

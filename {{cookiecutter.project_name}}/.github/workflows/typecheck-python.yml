@@ -41,6 +41,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust/"
+          key: py{{ "${{ matrix.python }}" }}
 {%- endif %}
 
       - name: Set up uv

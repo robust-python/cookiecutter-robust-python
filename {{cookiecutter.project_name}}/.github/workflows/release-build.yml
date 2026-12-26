@@ -37,6 +37,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust/"
+          key: sdist-py{{ cookiecutter.min_python_version }}
 {%- endif %}
 
       - name: Set up uv
@@ -136,7 +137,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "rust/"
-          key: {{ "${{ matrix.target }}" }}
+          key: {{ "${{ matrix.case }}" }}
 {%- endif %}
 
       - name: Set up uv

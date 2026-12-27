@@ -81,7 +81,7 @@ We welcome pull requests! For significant changes, it's best to open an issue fi
 
    ```bash
    # Run all configured test suites and combined coverage
-   uv run --locked --only-group automation nox -s test
+   uv run --locked --only-group automation nox -t test coverage
 
    # Run tests for a specific Python version
    uv run --locked --only-group automation nox -s test-python-{{ cookiecutter.max_python_version }}
@@ -94,17 +94,16 @@ We welcome pull requests! For significant changes, it's best to open an issue fi
 
    ```bash
    # Format code
-   uv run --locked --only-group automation nox -s format
+   uv run --locked --only-group automation nox -t format
 
    # Lint code
-   uv run --locked --only-group automation nox -s lint
+   uv run --locked --only-group automation nox -t lint
 
    # Type check across all configured Python versions
-   uv run --locked --only-group automation nox -s typecheck
+   uv run --locked --only-group automation nox -t type
 
    # Security and dependency audits
-   uv run --locked --only-group automation nox -s security-python
-   uv run --locked --only-group automation nox -s audit
+   uv run --locked --only-group automation nox -t security
    ```
 
 5. **Update documentation if needed:**
@@ -130,7 +129,7 @@ This project follows these standards:
   - `tests/unit_tests/` - Fast, isolated unit tests
   - `tests/integration_tests/` - Tests that involve multiple components
   - `tests/acceptance_tests/` - End-to-end behavior tests
-- Aim for full combined test coverage (check with `uv run --locked --only-group automation nox -s test` or `nox -s coverage`)
+- Aim for full combined test coverage (check with `uv run --locked --only-group automation nox -t test coverage`)
 - Use descriptive test names and docstrings
 - Mock external dependencies appropriately
 
@@ -164,19 +163,19 @@ Common Nox sessions for development:
 
 ```bash
 # Code quality
-uv run --locked --only-group automation nox -s format           # Format with Ruff{% if cookiecutter.add_rust_extension %} and rustfmt{% endif %}
-uv run --locked --only-group automation nox -s lint             # Lint with Ruff{% if cookiecutter.add_rust_extension %} and Clippy{% endif %}
-uv run --locked --only-group automation nox -s typecheck        # Type check across all Python versions{% if cookiecutter.add_rust_extension %} and Rust{% endif %}
-uv run --locked --only-group automation nox -s security-python  # Static security checks (Bandit)
-uv run --locked --only-group automation nox -s audit            # Dependency vulnerability audits
+uv run --locked --only-group automation nox -t format           # Format with Ruff{% if cookiecutter.add_rust_extension %} and rustfmt{% endif %}
+uv run --locked --only-group automation nox -t lint             # Lint with Ruff{% if cookiecutter.add_rust_extension %} and Clippy{% endif %}
+uv run --locked --only-group automation nox -t type             # Type check across all Python versions{% if cookiecutter.add_rust_extension %} and Rust{% endif %}
+uv run --locked --only-group automation nox -t security         # Static security checks and dependency audits
 
 # Testing and coverage
-uv run --locked --only-group automation nox -s test             # Run all test suites + combined coverage
+uv run --locked --only-group automation nox -t test coverage # Run all test suites + combined coverage
+uv run --locked --only-group automation nox -s test-python      # Run Python tests across all configured versions
 uv run --locked --only-group automation nox -s coverage         # Combine existing test-python coverage data
 
 # Documentation and building
 uv run --locked --only-group automation nox -s build-docs       # Build Sphinx documentation
-uv run --locked --only-group automation nox -s build            # Build distributions{% if cookiecutter.add_rust_extension %} and Rust core{% endif %}
+uv run --locked --only-group automation nox -t build            # Build distributions, docs{% if cookiecutter.add_rust_extension %}, and Rust core{% endif %}
 ```
 
 ## Maintainer Releases

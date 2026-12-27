@@ -71,14 +71,15 @@ The maximum Python version defines the current test range. The template's `requi
 
 Neither lockfile ships in the template. Make both outputs explicit in project setup (`scripts/setup-venv.py`) and surface failures before the first push. Normal jobs consume committed locks and fail on missing or stale inputs. Only setup, deliberate dependency updates, and release preparation refresh them.
 
-Start each Nox job with `uv run --locked --only-group automation nox -s <session>`. Define `automation` with Nox in `pyproject.toml`. This uses [uv group selection](https://docs.astral.sh/uv/concepts/projects/sync/#syncing-development-dependencies) to avoid installing the application just to start Nox. Each session installs its Python tools from the selected locked groups. Keep consumer smoke installs independent of the developer lock.
+Start each Nox job with `uv run --locked --only-group automation nox -s <session>`. Define `automation` with Nox in `pyproject.toml`. This uses [uv group selection](https://docs.astral.sh/uv/concepts/projects/sync/#syncing-development-dependencies) to avoid installing the application just to start Nox. Isolated Python sessions (`typecheck-python`, `test-python`, `coverage`, `audit-python`, `build-docs`, `serve-docs`, `pre-commit`, `test-rust*`, and `release-*`) sync their selected locked groups into `.nox/<session>` without touching root `.venv`. Standalone CLI sessions (`format-python`, `lint-python`, `security-python`, `tox`) use `python=False` with `uvx`. Keep consumer smoke installs independent of the developer lock.
 
 ### Version-pinning and lockfile policy
 
 | Layer | Policy | Effect on downstream users and local parity |
 | --- | --- | --- |
 | `pyproject.toml` runtime and dev specs | Loose lower bounds (`>=`); no exact `==` pins | Downstream installers (`pip`, `uv add`) see only the loose `[project].dependencies` ranges. `uv.lock` never restricts package consumers |
-| Python tooling and dependencies (`ruff`, `basedpyright`, `pytest`, `nox`, `maturin`, `twine`, `bandit`, `pip-audit`, `sphinx`, `commitizen`) | Resolved in committed `uv.lock`; updated via Dependabot (`uv`) or `uv lock --upgrade` | Local `uv run nox -s ...` and CI use identical versions without forcing manual local pins |
+| Locked Python tooling and dependencies (`basedpyright`, `pytest`, `nox`, `maturin`, `twine`, `pip-audit`, `sphinx`, `commitizen`) | Resolved in committed `uv.lock`; updated via Dependabot (`uv`) or `uv lock --upgrade` | Isolated Nox sessions locally and in CI use identical locked versions without mutating root `.venv` |
+| Standalone Python CLI sessions (`format-python` via `uvx ruff`, `lint-python` via `uvx ruff`, `security-python` via `uvx bandit`, optional `tox` via `uvx tox`) | `uvx` (`python=False`); `ruff` and `bandit` also stay in `dev` for editor/`uv sync --all-groups` use | Zero per-session venv setup locally. Trade-off: `uvx` resolves current PyPI releases and bypasses `uv.lock` and `[tool.uv] exclude-newer` |
 | Rust workspace dependencies | Resolved in committed `rust/Cargo.lock`; passed `--locked`; updated via Dependabot (`cargo`) | Deterministic workspace builds and tests. Cargo ignores library `Cargo.lock` for downstream crate consumers |
 | Isolated Python build backend (`[build-system]`) | Loose compatible bounds (`maturin>=1.9.4,<2.0`, `setuptools>=61.0`); direct wheel builds use locked `maturin` from `dev`; sdist smoke check uses normal isolation | Direct release wheels stay locked; sdist smoke tests verify external consumer builds |
 | Ambient tools (`uv`, `git`, `gh`, `cargo-audit`, `cargo-semver-checks`) | Unpinned locally; CI uses current `setup-uv@v6` and compatible Cargo tool releases | Avoids local upgrade friction. `cargo-semver-checks` must track `stable` rustdoc JSON; `cargo-audit` needs current advisory data |
@@ -238,7 +239,7 @@ Render exactly one of W0, W3, or WP. Each producer runs `check-python-artifact` 
 
 ## 5. Everyday jobs
 
-All jobs start from the chosen checkout and the locked launcher. CI invokes leaf sessions explicitly. Aggregate sessions (`format`, `lint`, `typecheck`, `test`, `audit`, `build`) remain local shortcuts.
+All jobs start from the chosen checkout and the locked launcher. CI invokes leaf sessions explicitly. Nox tags (`-t format`, `-t lint`, `-t type`, `-t quality`, `-t test coverage`, `-t security`, `-t build`) and parametrized session names (`-s test-python`, `-s typecheck-python`) provide local shortcuts.
 
 | Job | Matrix | Nox selection after `-s` | Inputs and observable result |
 | --- | --- | --- | --- |
@@ -259,7 +260,7 @@ Each `test-python` row writes `junit.xml`, `coverage.xml`, and `coverage.data` i
 
 Enforcing coverage in the combined `coverage` job (rather than per matrix row) allows OS-specific and Python-version-specific branches (`if sys.platform == "win32":`, `if sys.version_info >= (3, 11):`) to reach 100% combined coverage without failing individual rows. `.coveragerc` retains `[paths]` normalization so Windows, macOS, and Linux paths combine cleanly.
 
-`typecheck-rust` exposes `cargo check` locally and participates in the local `typecheck` aggregate. CI relies on Clippy in `lint-rust` rather than running a duplicate Rust check job.
+`typecheck-rust` exposes `cargo check` locally and participates in the `type` and `quality` tags (`nox -t type`, `nox -t quality`). CI relies on Clippy in `lint-rust` rather than running a duplicate Rust check job.
 
 ## 6. GitHub Actions
 
@@ -312,7 +313,7 @@ Use a per-PR concurrency group with `cancel-in-progress: true` for reviews. Use 
 | Maintainer after merge | `release-tag` on the merged `main` commit after ordinary checks pass | Prepared version, merged `main`, and full history | Annotated local `v<version>` (or `v<version>-rc.N`). Pushing this tag starts `release-publish` |
 | Maintainer after publication | Open a `main` → `develop` backmerge | Released tag and merged version files | Tag reachable from `develop` before the next release |
 
-Commitizen calculates the version once and passes that value to the notified language sessions. Assign each file one writer. Wait for the full `release-prepare` invocation to exit before committing. A failed child leaves changes available for inspection. CI never bumps a version or creates another tag.
+Commitizen calculates the version once inside `scripts.release_tools prepare` and updates Python metadata/lockfile/changelog (and Rust workspace manifest/lockfile on Maturin projects) in a single pass (`release-prepare-python` and `release-prepare-rust` remain available individually). Assign each file one writer. Wait for `release-prepare` to exit before committing. Any partial update on failure stays available for inspection. CI never bumps a version or creates another tag.
 
 ### Review and tag builds
 
@@ -556,6 +557,6 @@ The checksum list supports comparison and recovery. It is not signed provenance 
 
 - **GitLab `publish-rust`:** Defaults to a masked+protected, crate-scoped `CARGO_REGISTRY_TOKEN` in the `crates-io` environment (supporting both GitLab.com and self-managed GitLab), with GitLab.com OIDC documented as an opt-in alternative in `docs/releasing.md`.
 - **Bitbucket `pipelines.tags` precedence:** Lists `'v*-rc*'` (no publish steps) ahead of `'v*'` (stable publish steps) so `-rc` tags never reach deployment steps.
-- **Release helpers:** Implemented as a focused, strictly type-checked `scripts/release_tools/` package (with `rust.py` removed for pure-Python projects via `hooks/post_gen_project.py`), called from thin Nox sessions via `uv run --locked --only-group dev python -m scripts.release_tools`.
+- **Release helpers:** Implemented as a focused, strictly type-checked `scripts/release_tools/` package (with `rust.py` removed for pure-Python projects via `hooks/post_gen_project.py`), called from isolated Nox sessions (`python=DEFAULT_PYTHON_VERSION`, synced with the locked `dev` group) via `python -m scripts.release_tools` (and `cz` in `release-preview`) so root `.venv` is never mutated and preview/prepare always use the same locked Commitizen version. Ambient sessions (`setup-*`, `doctor`, `build-container`, Rust Cargo sessions) and standalone `uvx` CLI sessions (`format-python`, `lint-python`, `security-python`, `tox`) use `python=False`.
 - **Release notes:** `release-notes` reads the single validated Commitizen-generated `## v<version> (` section from committed `CHANGELOG.md` so review PRs and tagged releases produce identical notes without triggering Commitizen's `--incremental` `NoRevisionError` on untagged commits.
 - **Default tooling Python (`max_python_version`):** Single-version tooling sessions (`DEFAULT_PYTHON_VERSION`, `setup-venv.py`, `audit-python`, `build-docs`, `.readthedocs.yml`, and CI automation setups) use `max_python_version` so dev and docs dependencies (`docutils`, `filelock`, `soupsieve`) receive upstream security fixes and pass `pip-audit`, while `requires-python`, matrix tests/typechecks, `build-python-sdist`, and `abi3` wheel builds continue verifying `min_python_version` floor compatibility.

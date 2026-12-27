@@ -71,6 +71,9 @@ docs = [
 Homepage = "https://{{ cookiecutter.repository_host }}/{{ cookiecutter.repository_path }}"
 Repository = "https://{{ cookiecutter.repository_host }}/{{ cookiecutter.repository_path }}"
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 [tool.uv]
 exclude-newer = "1 week"
 

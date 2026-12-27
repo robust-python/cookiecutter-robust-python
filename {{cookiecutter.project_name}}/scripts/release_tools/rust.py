@@ -7,6 +7,8 @@ import shutil
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
 from types import TracebackType
 from typing import Protocol
 from typing import cast
@@ -170,8 +172,19 @@ def check_rust_semver(runner: CommandRunner, configuration: ReleaseConfiguration
     )
 
 
-def publish_rust(runner: CommandRunner, configuration: ReleaseConfiguration) -> None:
-    """Publish the configured Rust core from a validated stable tagged commit."""
+@dataclass(frozen=True, slots=True)
+class ValidatedRustRelease:
+    """Proof that HEAD satisfies all preconditions for publishing the Rust core crate."""
+
+    manifest: Path
+    version: str
+
+
+def validate_rust_publish_preconditions(
+    runner: CommandRunner,
+    configuration: ReleaseConfiguration,
+) -> ValidatedRustRelease:
+    """Require a configured public crate on a stable annotated tag matching Commitizen."""
     if not configuration.publishes_rust_package:
         raise PublicationError("This project is not configured to publish its Rust core crate.")
     tag = head_release_tag(runner)
@@ -182,10 +195,21 @@ def publish_rust(runner: CommandRunner, configuration: ReleaseConfiguration) -> 
     project_version = commitizen_project_version(runner)
     if tag.version != project_version:
         raise PublicationError(f"Tag {tag.raw!r} does not match Commitizen project version {project_version!r}.")
+    return ValidatedRustRelease(manifest=configuration.rust_core_manifest, version=project_version)
+
+
+def publish_validated_rust(runner: CommandRunner, release: ValidatedRustRelease) -> None:
+    """Publish a previously validated Rust core release to crates.io."""
     runner.run(
         "cargo",
         "publish",
         "--locked",
         "--manifest-path",
-        configuration.rust_core_manifest,
+        release.manifest,
     )
+
+
+def publish_rust(runner: CommandRunner, configuration: ReleaseConfiguration) -> None:
+    """Publish the configured Rust core from a validated stable tagged commit."""
+    release = validate_rust_publish_preconditions(runner, configuration)
+    publish_validated_rust(runner, release)

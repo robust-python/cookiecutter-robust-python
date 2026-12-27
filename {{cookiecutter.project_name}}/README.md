@@ -65,11 +65,11 @@ For detailed API documentation and CLI command references, see the **[Documentat
 
 This project uses a robust set of tools for development, testing, and quality assurance. All significant automated tasks are run via [Nox][nox-documentation], orchestrated by the central `noxfile.py`.
 
-- **Run linters:** `uv run --locked --only-group automation nox -s lint`
-- **Run type checks:** `uv run --locked --only-group automation nox -s typecheck`
-- **Run test suite and combined coverage:** `uv run --locked --only-group automation nox -s test` (or `nox -s test-python coverage` for Python-only)
+- **Run linters:** `uv run --locked --only-group automation nox -t lint`
+- **Run type checks:** `uv run --locked --only-group automation nox -t type`
+- **Run test suite and combined coverage:** `uv run --locked --only-group automation nox -t test coverage` (or `nox -s test-python coverage` for Python-only)
 - **Build documentation:** `uv run --locked --only-group automation nox -s build-docs`
-- **Build packages:** `uv run --locked --only-group automation nox -s build`
+- **Build packages:** `uv run --locked --only-group automation nox -t build`
 - **See all available tasks:** `uv run --locked --only-group automation nox -l`
 
 Explore the `noxfile.py` and the project documentation for detailed information on the automated workflow.

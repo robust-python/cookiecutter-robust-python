@@ -50,7 +50,7 @@ Chosen option: **Automate tag publication on all three providers with free-tier 
 
 3. **Release matrix timing, `hotfix/*`, `-rc` tags, release notes, and `release-bundle`.**
    - Full Python wheel build and isolated smoke-test matrices run on `release/*` and `hotfix/*` reviews, `v*` tags, and manual dispatch; ordinary PRs keep full multi-version Python tests, typechecks, and active Rust core builds.
-   - `release-prepare` updates Commitizen-managed version files (including `rust/Cargo.toml:version` on Maturin projects via `.cz.toml`), `uv.lock`, and `CHANGELOG.md` in `release-prepare-python`, followed by `release-prepare-rust` verifying/synchronizing `rust/Cargo.toml` and refreshing `rust/Cargo.lock`.
+   - `release-prepare` resolves the next version once via `scripts.release_tools prepare`, updates Commitizen-managed version files (including `rust/Cargo.toml:version` on Maturin projects via `.cz.toml`), `uv.lock`, and `CHANGELOG.md`, and on Maturin projects verifies/synchronizes `rust/Cargo.toml` and refreshes `rust/Cargo.lock` (`release-prepare-python` and `release-prepare-rust` remain available individually).
    - `release-notes` extracts the single validated Commitizen-generated `## v<version> (` section from committed `CHANGELOG.md` (amending ADR 0003's `cz changelog` invocation). This works identically on untagged `release/*` / `hotfix/*` PR reviews (where `cz changelog --incremental` fails with `NoRevisionError`) and tagged releases, while preserving reviewed edits made to `CHANGELOG.md`.
    - `release-bundle` validates the exact expected active wheel cases plus the sdist, verifies project name and PEP 440 version agreement, runs `twine check --strict`, copies unchanged files into `release-bundle/python/`, and records SHA-256 digests in `release-bundle/SHA256SUMS`.
    - `vX.Y.Z-rc.N` tags run the full build, smoke-test, and bundle flow and create a GitHub `--prerelease` / GitLab Release (or retain Bitbucket tag artifacts) while skipping PyPI and crates.io uploads.
@@ -58,7 +58,7 @@ Chosen option: **Automate tag publication on all three providers with free-tier 
 
 4. **Combined coverage and lockfile policy.**
    - `test-python` collects per-case `coverage.data` with `--cov-fail-under=0`; a dependent `coverage` job combines all matrix data files and enforces `.coveragerc`'s threshold on the combined result.
-   - `pyproject.toml` keeps loose `>=` ranges so downstream consumers are never constrained; `uv.lock` and `rust/Cargo.lock` lock dev and CI environments; ambient tools (`uv`, `rustc` `stable` + MSRV, `cargo-audit`, `cargo-semver-checks`) stay unpinned locally.
+   - `pyproject.toml` keeps loose `>=` ranges so downstream consumers are never constrained; `uv.lock` and `rust/Cargo.lock` lock isolated Nox sessions (tests, typechecks, coverage, `pip-audit`, docs, pre-commit, and release operations) and Rust workspace crates; standalone static Python CLIs (`format-python`, `lint-python`, `security-python`, `tox`) run via `uvx` without per-session virtual environments (trade-off: `uvx` resolves current PyPI tool releases rather than `uv.lock`), while ambient tools (`uv`, `rustc` `stable` + MSRV, `cargo-audit`, `cargo-semver-checks`) stay unpinned locally.
    - Unused `.safety-policy.yml` is removed (superseded by `pip-audit` and `bandit`); `codecov.yml` stays unchanged pending a future badge decision.
 
 ### Consequences

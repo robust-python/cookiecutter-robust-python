@@ -46,7 +46,12 @@ class _RecordingSession:
     def __init__(self, current_path: str) -> None:
         self.env: dict[str, str] = {"PATH": current_path}
         self.posargs: list[str] = []
+        self.python: str = "3.14"
         self.calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        self.logs: list[str] = []
+
+    def log(self, message: str) -> None:
+        self.logs.append(message)
 
     def run(self, *args: object, **kwargs: object) -> str | None:
         self.calls.append((args, kwargs))
@@ -114,7 +119,7 @@ def test_python_project_does_not_render_rust_test_helpers(robust_demo: Path) -> 
     module = ast.parse((robust_demo / "noxfile.py").read_text(encoding="utf-8"))
     rendered_functions = {statement.name for statement in module.body if isinstance(statement, ast.FunctionDef)}
 
-    assert rendered_functions.isdisjoint({"_session_python_value", "_pyo3_test_environment"})
+    assert rendered_functions.isdisjoint({"_session_python_value", "_pyo3_test_environment", "_pyo3_binding_env"})
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

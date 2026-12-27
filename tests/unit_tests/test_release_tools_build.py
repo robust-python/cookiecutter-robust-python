@@ -248,3 +248,110 @@ def test_build_wheel_translates_output_resolution_failure(
                 python_request="3.14",
             ),
         )
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+def test_build_python_distributions_validates_wheel_request_before_building_sdist(
+    release_tools: RenderedReleaseTools,
+    release_configuration_factory: Callable[..., object],
+    tmp_path: Path,
+) -> None:
+    sdist_dir = tmp_path / "dist" / "sdist"
+    wheel_dir = tmp_path / "dist" / "wheels"
+    runner = ArtifactBuildingRunner()
+
+    with pytest.raises(release_tools.errors.InvalidArgumentsError):
+        _ = release_tools.build.build_python_distributions(
+            runner,
+            release_configuration_factory(tmp_path, has_rust_extension=False),
+            sdist_request=release_tools.model.SdistBuildRequest(output_directory=sdist_dir),
+            wheel_request=release_tools.model.WheelBuildRequest(
+                output_directory=wheel_dir,
+                target=release_tools.model.ReleaseTarget.LINUX_X86_64,
+                python_request=None,
+            ),
+        )
+
+    assert runner.calls == []
+    assert not sdist_dir.exists()
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+def test_build_python_distributions_rejects_shared_output_dir_before_building(
+    release_tools: RenderedReleaseTools,
+    release_configuration_factory: Callable[..., object],
+    tmp_path: Path,
+) -> None:
+    shared_dir = tmp_path / "dist"
+    runner = ArtifactBuildingRunner()
+
+    with pytest.raises(release_tools.errors.InvalidArgumentsError, match="distinct"):
+        _ = release_tools.build.build_python_distributions(
+            runner,
+            release_configuration_factory(tmp_path, has_rust_extension=False),
+            sdist_request=release_tools.model.SdistBuildRequest(output_directory=shared_dir),
+            wheel_request=release_tools.model.WheelBuildRequest(
+                output_directory=shared_dir,
+                target=None,
+                python_request=None,
+            ),
+        )
+
+    assert runner.calls == []
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+def test_build_python_distributions_rejects_prepopulated_wheel_dir_before_building_sdist(
+    release_tools: RenderedReleaseTools,
+    release_configuration_factory: Callable[..., object],
+    tmp_path: Path,
+) -> None:
+    sdist_dir = tmp_path / "dist" / "sdist"
+    wheel_dir = tmp_path / "dist" / "wheels"
+    wheel_dir.mkdir(parents=True)
+    _ = (wheel_dir / "existing-1.2.3-py3-none-any.whl").write_bytes(b"stale")
+    runner = ArtifactBuildingRunner()
+
+    with pytest.raises(release_tools.errors.ArtifactError):
+        _ = release_tools.build.build_python_distributions(
+            runner,
+            release_configuration_factory(tmp_path, has_rust_extension=False),
+            sdist_request=release_tools.model.SdistBuildRequest(output_directory=sdist_dir),
+            wheel_request=release_tools.model.WheelBuildRequest(
+                output_directory=wheel_dir,
+                target=None,
+                python_request=None,
+            ),
+        )
+
+    assert runner.calls == []
+    assert not sdist_dir.exists()
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
+def test_build_python_distributions_builds_sdist_and_wheel(
+    release_tools: RenderedReleaseTools,
+    release_configuration_factory: Callable[..., object],
+    tmp_path: Path,
+    robust_demo__add_rust_extension: bool,
+) -> None:
+    sdist_dir = tmp_path / "dist" / "sdist"
+    wheel_dir = tmp_path / "dist" / "wheels"
+    runner = ArtifactBuildingRunner(["python-executable"])
+    config = release_configuration_factory(tmp_path, has_rust_extension=robust_demo__add_rust_extension)
+    target = release_tools.model.ReleaseTarget.WINDOWS_X86_64 if robust_demo__add_rust_extension else None
+
+    sdist, wheel = release_tools.build.build_python_distributions(
+        runner,
+        config,
+        sdist_request=release_tools.model.SdistBuildRequest(output_directory=sdist_dir),
+        wheel_request=release_tools.model.WheelBuildRequest(
+            output_directory=wheel_dir,
+            target=target,
+            python_request=None,
+        ),
+    )
+
+    assert sdist.parent == sdist_dir.resolve()
+    assert wheel.parent == wheel_dir.resolve()

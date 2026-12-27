@@ -1,9 +1,7 @@
 """Noxfile for the {{cookiecutter.project_name}} project."""
 
+import argparse
 import os
-{%- if cookiecutter.add_rust_extension %}
-import platform
-{%- endif %}
 import shlex
 import shutil
 import tempfile
@@ -16,19 +14,34 @@ from nox.sessions import Session
 
 
 nox.options.default_venv_backend = "uv"
-nox.options.sessions = ["lint", "typecheck", "test"]
+nox.options.sessions = [
+    "lint-python",
+    "typecheck-python",
+    "test-python",
+    "coverage",
+{%- if cookiecutter.add_rust_extension %}
+    "lint-rust",
+    "typecheck-rust",
+    "test-rust",
+{%- endif %}
+]
 {%- if cookiecutter.add_rust_extension %}
 os.environ.setdefault("PYO3_USE_ABI3_FORWARD_COMPATIBILITY", "1")
 {%- endif %}
 
 PYTHON_VERSIONS: list[str] = {{cookiecutter.python_versions | replace("'", '"')}}
-MIN_PYTHON_VERSION: str = PYTHON_VERSIONS[0]
 DEFAULT_PYTHON_VERSION: str = PYTHON_VERSIONS[-1]
 
 REPO_ROOT: Path = Path(__file__).parent.resolve()
 SRC_FOLDER: Path = REPO_ROOT / "src"
 TESTS_FOLDER: Path = REPO_ROOT / "tests"
 SCRIPTS_FOLDER: Path = REPO_ROOT / "scripts"
+DOCS_FOLDER: Path = REPO_ROOT / "docs"
+DOCS_BUILD_DIR: Path = DOCS_FOLDER / "_build" / "html"
+BANDIT_CONFIG: Path = REPO_ROOT / "bandit.yml"
+COVERAGE_DATA_DIR: Path = TESTS_FOLDER / "results" / "python"
+COVERAGE_XML_FILE: Path = REPO_ROOT / "coverage.xml"
+COVERAGE_HTML_DIR: Path = REPO_ROOT / "coverage-html"
 {%- if cookiecutter.add_rust_extension %}
 RUST_MANIFEST: Path = REPO_ROOT / "rust" / "Cargo.toml"
 RUST_LOCKFILE: Path = REPO_ROOT / "rust" / "Cargo.lock"
@@ -37,10 +50,21 @@ RUST_PYTHON_MANIFEST: Path = REPO_ROOT / "rust" / "python" / "Cargo.toml"
 RUST_VERSION: str = "{{cookiecutter.rust_version}}"
 {%- endif %}
 
-PROJECT_NAME: str = "{{cookiecutter.project_name}}"
 PACKAGE_NAME: str = "{{cookiecutter.package_name}}"
 REPOSITORY_HOST: str = "{{cookiecutter.repository_host}}"
 REPOSITORY_PATH: str = "{{cookiecutter.repository_path}}"
+
+ENV: str = "env"
+FORMAT: str = "format"
+LINT: str = "lint"
+TYPE: str = "type"
+TEST: str = "test"
+COVERAGE: str = "coverage"
+SECURITY: str = "security"
+DOCS: str = "docs"
+BUILD: str = "build"
+RELEASE: str = "release"
+QUALITY: str = "quality"
 
 
 def _sync_session(session: Session, *, group: str, install_project: bool) -> None:
@@ -53,65 +77,32 @@ def _sync_session(session: Session, *, group: str, install_project: bool) -> Non
     session.run_install(*command, env={"UV_PROJECT_ENVIRONMENT": session.virtualenv.location})
 
 
-def _extract_option_value(session: Session, posargs: list[str], option: str) -> tuple[str | None, list[str]]:
-    """Pop one optional `--option value` pair from posargs and return the remaining arguments."""
-    value: str | None = None
-    remaining: list[str] = []
-    index = 0
-    while index < len(posargs):
-        current = posargs[index]
-        if current == option:
-            if index + 1 >= len(posargs):
-                session.error(f"Option {option} requires a value.")
-            value = posargs[index + 1]
-            index += 2
-            continue
-        if current.startswith(f"{option}="):
-            value = current.split("=", maxsplit=1)[1]
-            index += 1
-            continue
-        remaining.append(current)
-        index += 1
-    return value, remaining
+def _nonempty_path(raw: str) -> Path:
+    """Convert one nonempty CLI path argument or reject blank strings."""
+    if not raw.strip():
+        raise argparse.ArgumentTypeError("path must not be empty")
+    return Path(raw)
 
 
-def _run_release_tool(session: Session, command: str, *extra_args: str) -> None:
-    """Delegate one provider-neutral release command to its local CLI."""
-    session.run(
-        "uv",
-        "run",
-        "--locked",
-        "--only-group",
-        "dev",
-        "python",
-        "-m",
-        "scripts.release_tools",
-        command,
-        *extra_args,
-        *session.posargs,
-        external=True,
-    )
+def _parse_optional_path(session: Session, option: str) -> tuple[Path | None, list[str]]:
+    """Parse one optional Nox-owned path flag and return remaining tool arguments."""
+    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False, allow_abbrev=False)
+    _ = parser.add_argument(option, dest="value", type=_nonempty_path, default=None)
+    namespace = argparse.Namespace(value=None)
+    try:
+        _, remaining = parser.parse_known_args(session.posargs, namespace=namespace)
+    except argparse.ArgumentError as error:
+        session.error(f"Invalid value for {option}: {error}")
+    parsed_value: object = getattr(namespace, "value", None)
+    return parsed_value if isinstance(parsed_value, Path) else None, remaining
+
+
+def _run_release_tool(session: Session, command: str) -> None:
+    """Sync locked dev tools into the session venv and delegate to scripts.release_tools."""
+    _sync_session(session, group="dev", install_project=False)
+    session.log(f"Running release command '{command}' with py{session.python}...")
+    session.run("python", "-m", "scripts.release_tools", command, *session.posargs)
 {%- if cookiecutter.add_rust_extension %}
-
-
-def _host_rust_target(session: Session) -> str:
-    """Map the current host OS and architecture to a supported Maturin wheel target."""
-    system = platform.system().lower()
-    machine = platform.machine().lower()
-    targets: dict[tuple[str, str], str] = {
-        ("linux", "x86_64"): "x86_64-unknown-linux-gnu",
-        ("linux", "amd64"): "x86_64-unknown-linux-gnu",
-        ("linux", "aarch64"): "aarch64-unknown-linux-gnu",
-        ("linux", "arm64"): "aarch64-unknown-linux-gnu",
-        ("darwin", "x86_64"): "x86_64-apple-darwin",
-        ("darwin", "arm64"): "aarch64-apple-darwin",
-        ("windows", "amd64"): "x86_64-pc-windows-msvc",
-        ("windows", "x86_64"): "x86_64-pc-windows-msvc",
-    }
-    target = targets.get((system, machine))
-    if target is None:
-        session.error(f"Unsupported host platform {system!r}/{machine!r} for local Maturin wheel builds.")
-    return target
 
 
 def _session_python_value(session: Session, expression: str) -> str:
@@ -141,29 +132,39 @@ def _pyo3_test_environment(
             os.pathsep.join((python_base_prefix, current_path)) if current_path else python_base_prefix
         )
     return environment
+
+
+def _pyo3_binding_env(session: Session) -> dict[str, str]:
+    """Resolve the active session interpreter into a PyO3 cargo-test environment."""
+    python_executable = _session_python_value(session, "sys.executable")
+    python_base_prefix = _session_python_value(session, "sys.base_prefix")
+    return _pyo3_test_environment(
+        python_executable,
+        python_base_prefix,
+        session.env.get("PATH", os.environ.get("PATH", "")),
+        is_windows=os.name == "nt",
+    )
 {%- endif %}
 
 
-# ---------------------------------------------------------------------------
-# Environment setup and diagnostics
-# ---------------------------------------------------------------------------
-
-
-@nox.session(python=False, name="setup-venv")
+@nox.session(python=False, name="setup-venv", tags=[ENV])
 def setup_venv(session: Session) -> None:
     """Set up the project's virtual environment and lockfiles."""
+    session.log(f"Setting up project virtual environment with Python {DEFAULT_PYTHON_VERSION}...")
     session.run("python", SCRIPTS_FOLDER / "setup-venv.py", REPO_ROOT, "-p", DEFAULT_PYTHON_VERSION, external=True)
 
 
-@nox.session(python=False, name="setup-git")
+@nox.session(python=False, name="setup-git", tags=[ENV])
 def setup_git(session: Session) -> None:
-    """Set up the local Git repository."""
+    """Initialize the local Git repository."""
+    session.log("Initializing local Git repository...")
     session.run("python", SCRIPTS_FOLDER / "setup-git.py", REPO_ROOT, external=True)
 
 
-@nox.session(python=False, name="setup-remote")
+@nox.session(python=False, name="setup-remote", tags=[ENV])
 def setup_remote(session: Session) -> None:
     """Configure the Git remote for the selected repository provider."""
+    session.log(f"Configuring Git remote for {REPOSITORY_HOST}/{REPOSITORY_PATH}...")
     session.run(
         "python",
         SCRIPTS_FOLDER / "setup-remote.py",
@@ -176,21 +177,12 @@ def setup_remote(session: Session) -> None:
     )
 
 
-@nox.session(python=False, name="doctor")
+@nox.session(python=False, name="doctor", tags=[ENV])
 def doctor(session: Session) -> None:
-    """Report local environment, Git history, and tool versions."""
+    """Report local environment, Git status, and ambient tool versions."""
+    session.log("Checking local development environment and ambient tools...")
     session.run("uv", "--version", external=True)
     session.run("git", "status", "--short", "--branch", external=True)
-    session.run(
-        "uv",
-        "run",
-        "--locked",
-        "--only-group",
-        "dev",
-        "cz",
-        "version",
-        external=True,
-    )
 {%- if cookiecutter.add_rust_extension %}
     session.run("cargo", "--version", external=True)
     session.run("rustc", "--version", external=True)
@@ -202,37 +194,34 @@ def precommit(session: Session) -> None:
     """Run or install pre-commit hooks."""
     args: list[str] = session.posargs or ["run", "--all-files", "--show-diff-on-failure"]
     _sync_session(session, group="dev", install_project=False)
+    session.log(f"Running pre-commit with args: {args}...")
     session.run("pre-commit", *args)
     if args and args[0] == "install":
         activate_virtualenv_in_precommit_hooks(session)
 
 
-# ---------------------------------------------------------------------------
-# Python quality, testing, security, and documentation
-# ---------------------------------------------------------------------------
-
-
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="format-python")
+@nox.session(python=False, name="format-python", tags=[FORMAT])
 def format_python(session: Session) -> None:
     """Format Python code with Ruff (pass --check in CI)."""
-    _sync_session(session, group="dev", install_project=False)
-    session.run("ruff", "format", *session.posargs)
+    session.log("Running Ruff formatter...")
+    session.run("uvx", "ruff", "format", *session.posargs, external=True)
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="lint-python")
+@nox.session(python=False, name="lint-python", tags=[LINT, QUALITY])
 def lint_python(session: Session) -> None:
-    """Report Python lint diagnostics with Ruff (pass --fix locally to apply fixes)."""
-    _sync_session(session, group="dev", install_project=False)
-    session.run("ruff", "check", *session.posargs)
+    """Check Python code with Ruff (pass --fix locally to apply fixes)."""
+    session.log("Running Ruff linter...")
+    session.run("uvx", "ruff", "check", *session.posargs, external=True)
 
 
-@nox.session(python=PYTHON_VERSIONS, name="typecheck-python")
+@nox.session(python=PYTHON_VERSIONS, name="typecheck-python", tags=[TYPE, QUALITY])
 def typecheck_python(session: Session) -> None:
-    """Run Basedpyright static type checks for one configured Python version."""
+    """Run Basedpyright static type checking across configured Python versions."""
     _sync_session(session, group="dev", install_project=True)
     python_executable = shutil.which("python", path=session.bin)
     if python_executable is None:
         session.error("Could not locate session Python executable for Basedpyright.")
+    session.log(f"Running Basedpyright type checks with py{session.python}...")
     session.run(
         "basedpyright",
         "--pythonversion",
@@ -243,21 +232,22 @@ def typecheck_python(session: Session) -> None:
     )
 
 
-@nox.session(python=PYTHON_VERSIONS, name="test-python")
+@nox.session(python=PYTHON_VERSIONS, name="test-python", tags=[TEST])
 def test_python(session: Session) -> None:
-    """Run pytest with per-case JUnit and coverage data (enforced in the coverage session)."""
+    """Run pytest with per-case JUnit and coverage data (enforced in the coverage session).
+
+    Pass `--report-dir <path>` to override the per-case report directory; all other
+    arguments after `--` are forwarded directly to pytest.
+    """
     _sync_session(session, group="dev", install_project=True)
-    report_dir_arg, pytest_args = _extract_option_value(session, list(session.posargs), "--report-dir")
+    report_dir_arg, pytest_args = _parse_optional_path(session, "--report-dir")
     default_case = f"py{str(session.python).replace('.', '')}"
-    report_dir = Path(report_dir_arg) if report_dir_arg else TESTS_FOLDER / "results" / "python" / default_case
+    report_dir = report_dir_arg or COVERAGE_DATA_DIR / default_case
     report_dir.mkdir(parents=True, exist_ok=True)
     coverage_data_file = report_dir / "coverage.data"
     coverage_data_file.unlink(missing_ok=True)
-    has_explicit_target = any(
-        not arg.startswith("-") and (REPO_ROOT / arg.split("::", maxsplit=1)[0]).exists() for arg in pytest_args
-    )
-    target_args = pytest_args if has_explicit_target else ["tests/", *pytest_args]
 
+    session.log(f"Running pytest with py{session.python} (reports in {report_dir})...")
     session.run(
         "pytest",
         f"--cov={PACKAGE_NAME}",
@@ -265,17 +255,20 @@ def test_python(session: Session) -> None:
         "--cov-report=term",
         f"--cov-report=xml:{report_dir / 'coverage.xml'}",
         f"--junitxml={report_dir / 'junit.xml'}",
-        *target_args,
+        *pytest_args,
         env={"COVERAGE_FILE": str(coverage_data_file)},
     )
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="coverage")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="coverage", tags=[COVERAGE])
 def coverage(session: Session) -> None:
-    """Combine per-case coverage data and enforce the .coveragerc threshold."""
+    """Combine per-case coverage data and enforce the .coveragerc threshold.
+
+    Pass `--data-dir <path>` to combine coverage files from a custom directory.
+    """
     _sync_session(session, group="dev", install_project=False)
-    data_dir_arg, report_args = _extract_option_value(session, list(session.posargs), "--data-dir")
-    data_dir = Path(data_dir_arg) if data_dir_arg else TESTS_FOLDER / "results" / "python"
+    data_dir_arg, report_args = _parse_optional_path(session, "--data-dir")
+    data_dir = data_dir_arg or COVERAGE_DATA_DIR
     data_files = sorted(data_dir.rglob("coverage.data")) if data_dir.is_dir() else []
     if not data_files:
         session.error(f"No coverage.data files found under {data_dir}. Run test-python first.")
@@ -283,29 +276,40 @@ def coverage(session: Session) -> None:
     combined_file = REPO_ROOT / ".coverage"
     combined_file.unlink(missing_ok=True)
     coverage_env = {"COVERAGE_FILE": str(combined_file)}
-    session.run("coverage", "combine", "--keep", *(str(path) for path in data_files), env=coverage_env)
-    session.run("coverage", "xml", "-o", "coverage.xml", env=coverage_env)
-    session.run("coverage", "html", "--directory", "coverage-html", env=coverage_env)
+    session.log(f"Combining {len(data_files)} coverage data file(s) from {data_dir}...")
+    session.run("coverage", "combine", "--keep", *data_files, env=coverage_env)
+    session.run("coverage", "xml", "-o", COVERAGE_XML_FILE, env=coverage_env)
+    session.run("coverage", "html", "--directory", COVERAGE_HTML_DIR, env=coverage_env)
     session.run("coverage", "report", *report_args, env=coverage_env)
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="security-python")
+@nox.session(python=False, name="security-python", tags=[SECURITY])
 def security_python(session: Session) -> None:
     """Run Bandit static security analysis on the Python source package."""
-    _sync_session(session, group="dev", install_project=False)
-    session.run("bandit", "-r", str(SRC_FOLDER / PACKAGE_NAME), "-c", "bandit.yml", "-ll", *session.posargs)
+    session.log("Running Bandit static security analysis...")
+    session.run(
+        "uvx",
+        "bandit",
+        "-r",
+        SRC_FOLDER / PACKAGE_NAME,
+        "-c",
+        BANDIT_CONFIG,
+        "-ll",
+        *session.posargs,
+        external=True,
+    )
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="audit-python")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="audit-python", tags=[SECURITY])
 def audit_python(session: Session) -> None:
     """Audit locked Python runtime, dev, automation, and docs dependencies."""
     _sync_session(session, group="dev", install_project=False)
+    cache_dir_arg, audit_args = _parse_optional_path(session, "--cache-dir")
     with tempfile.TemporaryDirectory(prefix="audit-python-") as temporary_dir:
         temp_path = Path(temporary_dir)
         requirements = temp_path / "requirements.txt"
-        cache_args: list[str] = []
-        if not any(arg == "--cache-dir" or arg.startswith("--cache-dir=") for arg in session.posargs):
-            cache_args = ["--cache-dir", str(temp_path / "pip-audit-cache")]
+        cache_dir = cache_dir_arg or temp_path / "pip-audit-cache"
+        session.log("Exporting locked dependency graph for pip-audit...")
         session.run(
             "uv",
             "export",
@@ -316,43 +320,54 @@ def audit_python(session: Session) -> None:
             "--format",
             "requirements.txt",
             "--output-file",
-            str(requirements),
+            requirements,
             external=True,
         )
+        session.log("Auditing locked Python dependencies with pip-audit...")
         session.run(
             "pip-audit",
             "--requirement",
-            str(requirements),
+            requirements,
             "--no-deps",
             "--disable-pip",
-            *cache_args,
-            *session.posargs,
+            "--cache-dir",
+            cache_dir,
+            *audit_args,
         )
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="build-docs")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="build-docs", tags=[DOCS, BUILD])
 def build_docs(session: Session) -> None:
-    """Build Sphinx HTML documentation with warnings treated as errors."""
+    """Build Sphinx HTML documentation with warnings treated as errors.
+
+    Pass `--out-dir <path>` to write rendered HTML to a custom destination.
+    """
     _sync_session(session, group="docs", install_project=True)
-    out_dir_arg, sphinx_args = _extract_option_value(session, list(session.posargs), "--out-dir")
-    docs_build_dir = Path(out_dir_arg) if out_dir_arg else Path("docs") / "_build" / "html"
+    out_dir_arg, sphinx_args = _parse_optional_path(session, "--out-dir")
+    docs_build_dir = out_dir_arg or DOCS_BUILD_DIR
     docs_build_dir.parent.mkdir(parents=True, exist_ok=True)
-    session.run("sphinx-build", "-b", "html", "docs", str(docs_build_dir), "-E", "-W", *sphinx_args)
+    session.log(f"Building Sphinx documentation into {docs_build_dir}...")
+    session.run("sphinx-build", "-b", "html", DOCS_FOLDER, docs_build_dir, "-E", "-W", *sphinx_args)
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="serve-docs")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="serve-docs", tags=[DOCS])
 def serve_docs(session: Session) -> None:
     """Build and live-serve Sphinx documentation locally."""
     _sync_session(session, group="docs", install_project=True)
-    docs_build_dir = Path("docs") / "_build" / "html"
-    session.run("sphinx-autobuild", "--open-browser", "docs", str(docs_build_dir), *session.posargs)
+    session.log(f"Serving Sphinx documentation from {DOCS_BUILD_DIR}...")
+    session.run("sphinx-autobuild", "--open-browser", DOCS_FOLDER, DOCS_BUILD_DIR, *session.posargs)
 
 
-@nox.session(python=False, name="build-container")
+@nox.session(python=False, name="build-container", tags=[BUILD])
 def build_container(session: Session) -> None:
-    """Build the application container image using Docker or Podman."""
+    """Build an optional container image using Docker or Podman when Dockerfile is present."""
+    if not (REPO_ROOT / "Dockerfile").is_file():
+        session.skip("Dockerfile not present.")
+
     container_cli: str | None = None
     for candidate in ("docker", "podman"):
+        if shutil.which(candidate) is None:
+            continue
         try:
             session.run(candidate, "info", success_codes=[0], external=True, silent=True)
             container_cli = candidate
@@ -363,10 +378,11 @@ def build_container(session: Session) -> None:
         session.skip("Neither Docker nor Podman is available.")
 
     image_name = PACKAGE_NAME.replace("_", "-").lower()
+    session.log(f"Building container image {image_name}:latest with {container_cli}...")
     session.run(
         container_cli,
         "build",
-        str(REPO_ROOT),
+        REPO_ROOT,
         "-t",
         f"{image_name}:latest",
         "--progress=plain",
@@ -377,28 +393,25 @@ def build_container(session: Session) -> None:
 
 @nox.session(python=False, name="tox")
 def tox(session: Session) -> None:
-    """Run an optional project-local tox.ini matrix."""
-    tox_ini_path = REPO_ROOT / "tox.ini"
-    if not tox_ini_path.exists():
+    """Run an optional project-local tox.ini matrix via uvx."""
+    if not (REPO_ROOT / "tox.ini").is_file():
         session.skip("tox.ini not present.")
+    session.log("Running Tox matrix via uvx...")
     session.run("uvx", "tox", *session.posargs, external=True)
 {%- if cookiecutter.add_rust_extension %}
 
 
-# ---------------------------------------------------------------------------
-# Rust quality, testing, security, and core compilation
-# ---------------------------------------------------------------------------
-
-
-@nox.session(python=False, name="format-rust")
+@nox.session(python=False, name="format-rust", tags=[FORMAT])
 def format_rust(session: Session) -> None:
     """Format Rust workspace code with rustfmt (pass --check in CI)."""
+    session.log("Running rustfmt across the Rust workspace...")
     session.run("cargo", "fmt", "--all", "--manifest-path", RUST_MANIFEST, *session.posargs, external=True)
 
 
-@nox.session(python=False, name="lint-rust")
+@nox.session(python=False, name="lint-rust", tags=[LINT, QUALITY])
 def lint_rust(session: Session) -> None:
     """Run Clippy across the locked Rust workspace."""
+    session.log("Running Clippy across the Rust workspace...")
     session.run(
         "cargo",
         "clippy",
@@ -416,9 +429,10 @@ def lint_rust(session: Session) -> None:
     )
 
 
-@nox.session(python=False, name="typecheck-rust")
+@nox.session(python=False, name="typecheck-rust", tags=[TYPE, QUALITY])
 def typecheck_rust(session: Session) -> None:
     """Run cargo check across the locked Rust workspace."""
+    session.log("Running cargo check across the Rust workspace...")
     session.run(
         "cargo",
         "check",
@@ -432,9 +446,10 @@ def typecheck_rust(session: Session) -> None:
     )
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="test-rust")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="test-rust", tags=[TEST])
 def test_rust(session: Session) -> None:
     """Test the Rust core crate and Python binding crate against the session interpreter."""
+    session.log("Running Rust core tests...")
     session.run(
         "cargo",
         "test",
@@ -445,14 +460,7 @@ def test_rust(session: Session) -> None:
         *session.posargs,
         external=True,
     )
-    python_executable = _session_python_value(session, "sys.executable")
-    python_base_prefix = _session_python_value(session, "sys.base_prefix")
-    binding_env = _pyo3_test_environment(
-        python_executable,
-        python_base_prefix,
-        session.env.get("PATH", os.environ.get("PATH", "")),
-        is_windows=os.name == "nt",
-    )
+    session.log(f"Running PyO3 binding tests against py{session.python}...")
     session.run(
         "cargo",
         "test",
@@ -461,7 +469,7 @@ def test_rust(session: Session) -> None:
         "--manifest-path",
         RUST_PYTHON_MANIFEST,
         *session.posargs,
-        env=binding_env,
+        env=_pyo3_binding_env(session),
         external=True,
     )
 
@@ -469,14 +477,7 @@ def test_rust(session: Session) -> None:
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="test-rust-msrv")
 def test_rust_msrv(session: Session) -> None:
     """Test the Rust workspace with the declared minimum supported Rust version."""
-    python_executable = _session_python_value(session, "sys.executable")
-    python_base_prefix = _session_python_value(session, "sys.base_prefix")
-    binding_env = _pyo3_test_environment(
-        python_executable,
-        python_base_prefix,
-        session.env.get("PATH", os.environ.get("PATH", "")),
-        is_windows=os.name == "nt",
-    )
+    session.log(f"Running Rust workspace tests with MSRV {RUST_VERSION}...")
     session.run(
         "rustup",
         "run",
@@ -488,22 +489,25 @@ def test_rust_msrv(session: Session) -> None:
         "--manifest-path",
         RUST_MANIFEST,
         *session.posargs,
-        env=binding_env,
+        env=_pyo3_binding_env(session),
         external=True,
     )
 
 
-@nox.session(python=False, name="audit-rust")
+@nox.session(python=False, name="audit-rust", tags=[SECURITY])
 def audit_rust(session: Session) -> None:
     """Audit rust/Cargo.lock against the RustSec advisory database."""
     if shutil.which("cargo-audit") is None:
+        session.log("Installing cargo-audit...")
         session.run("cargo", "install", "cargo-audit", "--locked", external=True)
+    session.log("Auditing Rust dependencies with cargo-audit...")
     session.run("cargo", "audit", "--file", RUST_LOCKFILE, *session.posargs, external=True)
 
 
-@nox.session(python=False, name="build-rust")
+@nox.session(python=False, name="build-rust", tags=[BUILD])
 def build_rust(session: Session) -> None:
     """Compile the reusable Rust core crate (pass --target <triple> for cross-targets)."""
+    session.log("Building reusable Rust core crate...")
     session.run(
         "cargo",
         "build",
@@ -516,234 +520,119 @@ def build_rust(session: Session) -> None:
     )
 
 
-@nox.session(python=False, name="package-rust")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="package-rust", tags=[RELEASE])
 def package_rust(session: Session) -> None:
     """Package and verify the reusable Rust core crate archive."""
     _run_release_tool(session, "package-rust")
 {%- endif %}
 
 
-# ---------------------------------------------------------------------------
-# Release preparation, validation, builds, bundling, and publication
-# ---------------------------------------------------------------------------
-
-
-@nox.session(python=False, name="release-preview")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-preview", tags=[RELEASE])
 def release_preview(session: Session) -> None:
     """Preview the next Commitizen release bump and changelog."""
-    session.run(
-        "uv",
-        "run",
-        "--locked",
-        "--only-group",
-        "dev",
-        "cz",
-        "bump",
-        "--dry-run",
-        "--yes",
-        *session.posargs,
-        external=True,
-    )
+    _sync_session(session, group="dev", install_project=False)
+    session.log("Previewing next Commitizen release bump...")
+    session.run("cz", "bump", "--dry-run", "--yes", *session.posargs)
 
 
-@nox.session(python=False, name="release-prepare")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-prepare", tags=[RELEASE])
 def release_prepare(session: Session) -> None:
-    """Resolve one release version and notify language-specific preparation sessions."""
-    output = session.run(
-        "uv",
-        "run",
-        "--locked",
-        "--only-group",
-        "dev",
-        "python",
-        "-m",
-        "scripts.release_tools",
-        "resolve-next-version",
-        *session.posargs,
-        external=True,
-        silent=True,
-    )
-    if not isinstance(output, str) or not output.strip():
-        session.error("Could not resolve the next release version.")
-    version = output.strip().splitlines()[-1].strip()
-    session.notify("release-prepare-python", posargs=[version])
-{%- if cookiecutter.add_rust_extension %}
-    session.notify("release-prepare-rust", posargs=[version])
-{%- endif %}
+    """Resolve the next release version and synchronize project metadata and lockfiles."""
+    _run_release_tool(session, "prepare")
 
 
-@nox.session(python=False, name="release-prepare-python")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-prepare-python", tags=[RELEASE])
 def release_prepare_python(session: Session) -> None:
-    """Update Python version metadata, uv.lock, and CHANGELOG.md for one version."""
+    """Update Python version metadata, uv.lock, and CHANGELOG.md for one explicit version."""
     _run_release_tool(session, "prepare-python")
 {%- if cookiecutter.add_rust_extension %}
 
 
-@nox.session(python=False, name="release-prepare-rust")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-prepare-rust", tags=[RELEASE])
 def release_prepare_rust(session: Session) -> None:
     """Synchronize rust/Cargo.toml workspace version and refresh rust/Cargo.lock."""
     _run_release_tool(session, "prepare-rust")
 {%- endif %}
 
 
-@nox.session(python=False, name="release-check")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-check", tags=[RELEASE])
 def release_check(session: Session) -> None:
     """Validate Commitizen version, changelog, locks, and optional checkout SHA."""
     _run_release_tool(session, "check")
 
 
-@nox.session(python=False, name="release-check-tag")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-check-tag", tags=[RELEASE])
 def release_check_tag(session: Session) -> None:
     """Validate an annotated release tag against Commitizen and origin/main."""
     _run_release_tool(session, "check-tag")
 
 
-@nox.session(python=False, name="release-tag")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-tag", tags=[RELEASE])
 def release_tag(session: Session) -> None:
     """Create a local annotated Git tag for the prepared release version."""
     _run_release_tool(session, "tag")
 
 
-@nox.session(python=False, name="release-notes")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-notes", tags=[RELEASE])
 def release_notes(session: Session) -> None:
     """Write Commitizen release notes for a prepared or tagged version."""
     _run_release_tool(session, "notes")
 
 
-@nox.session(python=False, name="build-python-sdist")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="build-python", tags=[BUILD])
+def build_python(session: Session) -> None:
+    """Build and consumer-test the Python source distribution and local wheel."""
+    _run_release_tool(session, "build-python")
+
+
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="build-python-sdist", tags=[RELEASE])
 def build_python_sdist(session: Session) -> None:
     """Build and consumer-test the Python source distribution."""
     _run_release_tool(session, "build-sdist")
 
 
-@nox.session(python=False, name="build-python-wheel")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="build-python-wheel", tags=[RELEASE])
 def build_python_wheel(session: Session) -> None:
     """Build and consumer-test one Python wheel."""
     _run_release_tool(session, "build-wheel")
 
 
-@nox.session(python=False, name="build-python")
-def build_python(session: Session) -> None:
-    """Build the Python source distribution and local wheel."""
-    session.notify("build-python-sdist")
-    wheel_posargs = list(session.posargs)
-{%- if cookiecutter.add_rust_extension %}
-    has_target = any(arg == "--target" or arg.startswith("--target=") for arg in wheel_posargs)
-    if not has_target:
-        wheel_posargs = ["--target", _host_rust_target(session), *wheel_posargs]
-{%- endif %}
-    session.notify("build-python-wheel", posargs=wheel_posargs)
-
-
-@nox.session(python=False, name="check-python-artifact")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="check-python-artifact", tags=[RELEASE])
 def check_python_artifact(session: Session) -> None:
     """Validate and smoke-test one Python wheel or source distribution."""
     _run_release_tool(session, "check-artifact")
 
 
-@nox.session(python=False, name="release-bundle")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-bundle", tags=[RELEASE])
 def release_bundle(session: Session) -> None:
     """Verify release completeness and assemble release-bundle/python and SHA256SUMS."""
     _run_release_tool(session, "bundle")
 
 
-@nox.session(python=False, name="publish-python")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="publish-python", tags=[RELEASE])
 def publish_python(session: Session) -> None:
     """Validate and upload explicit Python distributions via uv publish."""
     _run_release_tool(session, "publish-python")
 {%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
 
 
-@nox.session(python=False, name="check-rust-semver")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="check-rust-semver", tags=[RELEASE])
 def check_rust_semver(session: Session) -> None:
     """Compare the public Rust core API against its latest stable crates.io release."""
     _run_release_tool(session, "check-rust-semver")
 
 
-@nox.session(python=False, name="publish-rust")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="publish-rust", tags=[RELEASE])
 def publish_rust(session: Session) -> None:
     """Publish the reusable Rust core crate to crates.io from a stable tag."""
     _run_release_tool(session, "publish-rust")
 {%- endif %}
 
 
-@nox.session(python=False, name="release-publish")
+@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-publish", tags=[RELEASE])
 def release_publish(session: Session) -> None:
-    """Local convenience entry point notifying configured production publication sessions."""
-    posargs = list(session.posargs)
-    index_value, _ = _extract_option_value(session, posargs, "--index")
-    publish_url_value, _ = _extract_option_value(session, posargs, "--publish-url")
-    if index_value == "testpypi" or publish_url_value is not None:
-        session.error(
-            "Use `nox -s publish-python -- --index testpypi ...` for TestPyPI rehearsals; "
-            "`release-publish` is reserved for live stable releases."
-        )
-    session.notify("publish-python", posargs=posargs)
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
-    session.notify("publish-rust")
-{%- endif %}
-
-
-# ---------------------------------------------------------------------------
-# Local convenience aggregates (CI calls the leaf sessions explicitly)
-# ---------------------------------------------------------------------------
-
-
-@nox.session(python=False, name="format")
-def format_all(session: Session) -> None:
-    """Format code for all configured languages."""
-    session.notify("format-python")
-{%- if cookiecutter.add_rust_extension %}
-    session.notify("format-rust")
-{%- endif %}
-
-
-@nox.session(python=False, name="lint")
-def lint_all(session: Session) -> None:
-    """Run linters for all configured languages."""
-    session.notify("lint-python")
-{%- if cookiecutter.add_rust_extension %}
-    session.notify("lint-rust")
-{%- endif %}
-
-
-@nox.session(python=False, name="typecheck")
-def typecheck_all(session: Session) -> None:
-    """Run static type checks for all configured Python versions and languages."""
-    for version in PYTHON_VERSIONS:
-        session.notify(f"typecheck-python-{version}")
-{%- if cookiecutter.add_rust_extension %}
-    session.notify("typecheck-rust")
-{%- endif %}
-
-
-@nox.session(python=False, name="test")
-def test_all(session: Session) -> None:
-    """Run all configured test suites and enforce combined Python coverage."""
-    for version in PYTHON_VERSIONS:
-        session.notify(f"test-python-{version}")
-{%- if cookiecutter.add_rust_extension %}
-    session.notify("test-rust")
-{%- endif %}
-    session.notify("coverage")
-
-
-@nox.session(python=False, name="audit")
-def audit_all(session: Session) -> None:
-    """Run dependency vulnerability audits for all configured languages."""
-    session.notify("audit-python")
-{%- if cookiecutter.add_rust_extension %}
-    session.notify("audit-rust")
-{%- endif %}
-
-
-@nox.session(python=False, name="build")
-def build_all(session: Session) -> None:
-    """Build all configured distribution and core targets."""
-    session.notify("build-python")
-{%- if cookiecutter.add_rust_extension %}
-    session.notify("build-rust")
-{%- endif %}
+    """Publish verified production artifacts to all configured registries."""
+    _run_release_tool(session, "release-publish")
 
 
 def activate_virtualenv_in_precommit_hooks(session: Session) -> None:

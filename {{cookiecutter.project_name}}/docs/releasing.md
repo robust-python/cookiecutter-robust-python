@@ -88,7 +88,7 @@ uv run --locked --only-group automation nox -s release-prepare -- <major|minor|p
 uv run --locked --only-group automation nox -s release-check
 ```
 
-`release-prepare` calculates the version once and notifies `release-prepare-python`{% if cookiecutter.add_rust_extension %} and `release-prepare-rust`{% endif %} so `pyproject.toml`, `uv.lock`, `CHANGELOG.md`{% if cookiecutter.add_rust_extension %}, `rust/Cargo.toml`, and `rust/Cargo.lock`{% endif %} stay synchronized. It does not commit, tag, or push.
+`release-prepare` calculates the next version once through `scripts.release_tools prepare` and updates `pyproject.toml`, `uv.lock`, `CHANGELOG.md`{% if cookiecutter.add_rust_extension %}, `rust/Cargo.toml`, and `rust/Cargo.lock`{% endif %} in a single pass (`release-prepare-python`{% if cookiecutter.add_rust_extension %} and `release-prepare-rust`{% endif %} remain available individually). It does not commit, tag, or push.
 
 Review the diff, commit the release files, push the branch, and open a PR/MR into `main`. Review CI validates metadata, builds and smoke-tests all active distributions, renders `release-notes.md`, and assembles `release-bundle` without registry credentials. Maintainers can also trigger the same read-only review pipeline manually ({% if cookiecutter.repository_provider == "github" %}`workflow_dispatch` on `Release Check`{% elif cookiecutter.repository_provider == "gitlab" %}web pipeline with `PIPELINE_TASK=release-review`{% else %}`custom: release-review`{% endif %}).
 

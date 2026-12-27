@@ -25,13 +25,22 @@ def resolve_python(runner: CommandRunner, request: str) -> str:
     return runner.require_output("uv", "python", "find", request)
 
 
-def _prepare_empty_output_dir(path: Path) -> Path:
-    """Require an output directory with no existing Python distribution files."""
+def _ensure_empty_output_dir(path: Path) -> Path:
+    """Require an output directory path not to already contain distribution artifacts."""
     try:
         output_directory = path.resolve()
         existing = distribution_artifacts(output_directory) if output_directory.exists() else ()
-        if existing:
-            raise ArtifactError(f"Release output directory {output_directory} already contains distribution artifacts.")
+    except (OSError, RuntimeError) as error:
+        raise ArtifactError(f"Could not inspect release output directory {path}.") from error
+    if existing:
+        raise ArtifactError(f"Release output directory {output_directory} already contains distribution artifacts.")
+    return output_directory
+
+
+def _prepare_empty_output_dir(path: Path) -> Path:
+    """Require an output directory with no existing Python distribution files and create it."""
+    output_directory = _ensure_empty_output_dir(path)
+    try:
         output_directory.mkdir(parents=True, exist_ok=True)
     except (OSError, RuntimeError) as error:
         raise ArtifactError(f"Could not prepare release output directory {path}.") from error
@@ -169,3 +178,22 @@ def build_wheel(
     for smoke_python in _default_wheel_smoke_pythons(configuration, build_python, request.smoke_pythons):
         check_artifact(runner, configuration, ArtifactCheckRequest(wheel, smoke_python))
     return wheel
+
+
+def build_python_distributions(
+    runner: CommandRunner,
+    configuration: ReleaseConfiguration,
+    *,
+    sdist_request: SdistBuildRequest,
+    wheel_request: WheelBuildRequest,
+) -> tuple[Path, Path]:
+    """Validate both requests up front, then build and consumer-test sdist and wheel."""
+    sdist_request.validate()
+    wheel_request.validate_for_project(has_rust_extension=configuration.has_rust_extension)
+    sdist_directory = _ensure_empty_output_dir(sdist_request.output_directory)
+    wheel_directory = _ensure_empty_output_dir(wheel_request.output_directory)
+    if sdist_directory == wheel_directory:
+        raise InvalidArgumentsError("Source distribution and wheel output directories must be distinct.")
+    sdist = build_sdist(runner, configuration, sdist_request)
+    wheel = build_wheel(runner, configuration, wheel_request)
+    return sdist, wheel

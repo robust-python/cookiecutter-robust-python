@@ -7,10 +7,12 @@ from typing import Annotated
 
 import typer
 
+from .build import build_python_distributions
 from .build import build_sdist
 from .build import build_wheel
 from .bundle import assemble_bundle
 from .config import CONFIGURATION
+from .config import ReleaseConfiguration
 from .errors import InvalidArgumentsError
 from .errors import ReleaseToolError
 from .git import check_release_tag
@@ -37,6 +39,8 @@ from .rust import package_rust
 from .rust import prepare_rust_release
 {%- if cookiecutter.publish_rust_package %}
 from .rust import publish_rust
+from .rust import publish_validated_rust
+from .rust import validate_rust_publish_preconditions
 {%- endif %}
 {%- endif %}
 from .smoke import check_artifact
@@ -53,7 +57,7 @@ _UNEXPECTED_EXIT_CODE = 1
 
 def _runner() -> CommandRunner:
     """Create the repository-scoped command boundary."""
-    return CommandRunner(CONFIGURATION.repository_root)
+    return CommandRunner.for_current_environment(CONFIGURATION.repository_root)
 
 
 def _nonempty(value: str, parameter: str) -> str:
@@ -76,6 +80,74 @@ def resolve_next_version_command(
     """Print the resolved next release version without mutating files."""
     version = resolve_next_version(
         _runner(),
+        _nonempty_optional(requested_version, "requested_version"),
+        prerelease=_nonempty_optional(prerelease, "--prerelease"),
+    )
+    print(version)
+
+
+def prepare_release(
+    runner: CommandRunner,
+    configuration: ReleaseConfiguration,
+    requested_version: str | None = None,
+    *,
+    prerelease: str | None = None,
+) -> str:
+    """Resolve one release version and update all configured project metadata and lockfiles."""
+    version = resolve_next_version(runner, requested_version, prerelease=prerelease)
+    prepare_python_release(runner, version)
+{%- if cookiecutter.add_rust_extension %}
+    prepare_rust_release(runner, configuration, version)
+{%- else %}
+    del configuration
+{%- endif %}
+    return version
+
+
+def publish_release(
+    runner: CommandRunner,
+    configuration: ReleaseConfiguration,
+    artifacts: tuple[Path, ...],
+    *,
+    index: PublishIndex = PublishIndex.PYPI,
+    repository_url: str | None = None,
+    trusted_publishing: TrustedPublishing = TrustedPublishing.AUTOMATIC,
+    allow_prerelease: bool = False,
+) -> None:
+    """Validate all configured registry preconditions, then publish production artifacts."""
+    if index is PublishIndex.TESTPYPI or repository_url is not None:
+        raise InvalidArgumentsError(
+            "Use `nox -s publish-python -- --index testpypi ...` for TestPyPI rehearsals; `release-publish` is for live releases."
+        )
+    if configuration.publishes_rust_package and allow_prerelease:
+        raise InvalidArgumentsError(
+            "`release-publish` rejects `--allow-prerelease` for public Rust crates; use `nox -s publish-python -- --allow-prerelease ...`."
+        )
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+    rust_release = validate_rust_publish_preconditions(runner, configuration)
+{%- endif %}
+    publish_python(
+        runner,
+        artifacts,
+        index=index,
+        repository_url=None,
+        trusted_publishing=trusted_publishing,
+        allow_prerelease=allow_prerelease,
+    )
+{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+    publish_validated_rust(runner, rust_release)
+{%- endif %}
+
+
+@app.command("prepare")
+def prepare_command(
+    requested_version: Annotated[str | None, typer.Argument()] = None,
+    prerelease: Annotated[str | None, typer.Option("--prerelease")] = None,
+) -> None:
+    """Resolve one release version and update all configured project metadata and lockfiles."""
+    version = prepare_release(
+        _runner(),
+        CONFIGURATION,
         _nonempty_optional(requested_version, "requested_version"),
         prerelease=_nonempty_optional(prerelease, "--prerelease"),
     )
@@ -183,6 +255,35 @@ def build_wheel_command(
     )
 
 
+@app.command("build-python")
+def build_python_command(
+    sdist_out_dir: Annotated[Path | None, typer.Option("--sdist-out-dir")] = None,
+    wheel_out_dir: Annotated[Path | None, typer.Option("--wheel-out-dir")] = None,
+    target: Annotated[str | None, typer.Option("--target")] = None,
+    python_request: Annotated[str | None, typer.Option("--python")] = None,
+    smoke_python: Annotated[list[str] | None, typer.Option("--smoke-python")] = None,
+) -> None:
+    """Build and consumer-test the Python sdist and local wheel."""
+    parsed_target = ReleaseTarget.parse_optional(_nonempty_optional(target, "--target"))
+    if CONFIGURATION.has_rust_extension and parsed_target is None:
+        parsed_target = ReleaseTarget.for_current_host()
+    sdist_request = SdistBuildRequest(
+        output_directory=sdist_out_dir or CONFIGURATION.repository_root / "dist" / "sdist",
+    )
+    wheel_request = WheelBuildRequest(
+        output_directory=wheel_out_dir or CONFIGURATION.repository_root / "dist" / "wheels",
+        target=parsed_target,
+        python_request=_nonempty_optional(python_request, "--python"),
+        smoke_pythons=tuple(smoke_python or ()),
+    )
+    _ = build_python_distributions(
+        _runner(),
+        CONFIGURATION,
+        sdist_request=sdist_request,
+        wheel_request=wheel_request,
+    )
+
+
 @app.command("check-artifact")
 def check_artifact_command(
     artifact: Annotated[Path, typer.Argument()],
@@ -231,6 +332,28 @@ def publish_python_command(
     """Validate and upload explicit Python distributions via uv publish."""
     publish_python(
         _runner(),
+        tuple(artifacts),
+        index=index,
+        repository_url=_nonempty_optional(publish_url, "--publish-url"),
+        trusted_publishing=trusted_publishing,
+        allow_prerelease=allow_prerelease,
+    )
+
+
+@app.command("release-publish")
+def release_publish_command(
+    artifacts: Annotated[list[Path], typer.Argument()],
+    index: Annotated[PublishIndex, typer.Option("--index")] = PublishIndex.PYPI,
+    publish_url: Annotated[str | None, typer.Option("--publish-url")] = None,
+    trusted_publishing: Annotated[
+        TrustedPublishing, typer.Option("--trusted-publishing")
+    ] = TrustedPublishing.AUTOMATIC,
+    allow_prerelease: Annotated[bool, typer.Option("--allow-prerelease")] = False,
+) -> None:
+    """Publish verified production artifacts to all configured registries."""
+    publish_release(
+        _runner(),
+        CONFIGURATION,
         tuple(artifacts),
         index=index,
         repository_url=_nonempty_optional(publish_url, "--publish-url"),

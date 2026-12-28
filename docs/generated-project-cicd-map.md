@@ -14,7 +14,7 @@ This map covers files that Cookiecutter renders into a generated project. All pa
 
 | Project | Ordinary review | Release or hotfix review, including ordinary jobs | Stable tag (`v1.2.3`) | RC tag (`v1.2.3-rc.1`) | Python files published |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Pure Python | 17 | 22 | 7 | 6 | 1 wheel + 1 sdist |
+| Pure Python | 17 | 20 | 5 | 4 | 1 wheel + 1 sdist |
 | Maturin · abi3 · private core | 31 | 40 | 11 | 10 | 5 wheels + 1 sdist |
 | Maturin · abi3 · public core | 31 | 42 | 14 | 12 | 5 wheels + 1 sdist |
 | Maturin · CPython · private core | 31 | 60 | 31 | 30 | 25 wheels + 1 sdist |
@@ -34,9 +34,9 @@ Free-tier defaults keep fresh repositories green on all three providers without 
 
 | Provider (free-tier defaults) | Pure Python (PR / Release PR / Stable tag) | Maturin abi3 private (PR / Release PR / Stable tag) | Maturin abi3 public (PR / Release PR / Stable tag) | Maturin CPython private (PR / Release PR / Stable tag) | Maturin CPython public (PR / Release PR / Stable tag) |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **GitHub** (5 platforms, 8 Rust core targets) | 17 / 22 / 7 | 31 / 40 / 11 | 31 / 42 / 14 | 31 / 60 / 31 | 31 / 62 / 34 |
-| **GitLab.com** (3 platforms, 6 Rust core targets) | 16 / 21 / 7 | 27 / 34 / 9 | 27 / 36 / 12 | 27 / 46 / 21 | 27 / 48 / 24 |
-| **Bitbucket Cloud** (1 platform, 4 Rust core targets) | 15 / 20 / 6 | 23 / 28 / 6 | 23 / 30 / 9 | 23 / 32 / 10 | 23 / 34 / 13 |
+| **GitHub** (5 platforms, 8 Rust core targets) | 17 / 20 / 5 | 31 / 40 / 11 | 31 / 42 / 14 | 31 / 60 / 31 | 31 / 62 / 34 |
+| **GitLab.com** (3 platforms, 6 Rust core targets) | 16 / 19 / 5 | 27 / 34 / 9 | 27 / 36 / 12 | 27 / 46 / 21 | 27 / 48 / 24 |
+| **Bitbucket Cloud** (1 platform, 4 Rust core targets) | 15 / 18 / 4 | 23 / 28 / 6 | 23 / 30 / 9 | 23 / 32 / 10 | 23 / 34 / 13 |
 
 On GitLab Free or Bitbucket Free, a default Maturin release publishes wheels for the active platforms plus the verified source distribution. Users on platforms whose runners remain commented out install from that source distribution until a maintainer enables the commented runner blocks.
 
@@ -235,7 +235,7 @@ Render one row per active platform × configured Python version (`3.10`, `3.11`,
 | macOS ARM64 | `macos-arm64` | `aarch64-apple-darwin` | GitHub (GitLab, Bitbucket opt-in) | 5 | `macos-arm64-py310` … `macos-arm64-py314` |
 | macOS Intel | `macos-x64` | `x86_64-apple-darwin` | GitHub (GitLab, Bitbucket opt-in) | 5 | `macos-x64-py310` … `macos-x64-py314` |
 
-Render exactly one of W0, W3, or WP. Each producer runs an isolated consumer smoke test (`uv venv` + `uv pip install` + `import`) locally on its compatible runner before uploading its wheel. W3 checks both the distinct minimum and maximum configured interpreters (deduplicated to one check when `min == max`). W0 and WP each run one check on their target interpreter. The sdist producer builds on S, then runs the isolated consumer smoke test on Linux x64 with the minimum configured Python and, for Maturin, stable Rust.
+Render W0 (single combined build+bundle job for pure Python) or one of W3/WP (multi-OS matrix for Maturin). Each producer runs an isolated consumer smoke test (`uv run --isolated --no-project --reinstall-package <project> --with <artifact> python -I -c "import ..."`) locally on its compatible runner before uploading its distribution. W3 checks both the distinct minimum and maximum configured interpreters (deduplicated to one check when `min == max`). W0 and WP each run one check on their target interpreter. The sdist smoke test runs on Linux x64 with the minimum configured Python and, for Maturin, stable Rust.
 
 ## 5. Everyday jobs
 
@@ -346,12 +346,12 @@ The two public Rust nodes disappear for pure Python and private cores.
 | `package-rust` · S | Selected check, public only | `package-rust` runs `cargo package --locked` on `rust/core/Cargo.toml` | `rust/target/package/<rust_project_name>-<version>.crate` as `<prefix>-crate` |
 | `build-python-sdist` · S | Selected check | `build-python-sdist -- --out-dir dist/sdist` builds and smoke-tests the sdist on the minimum Python | One `dist/sdist/*.tar.gz` as `<prefix>-sdist` |
 | `build-python-wheel` · W0, W3, or WP | Selected check | `build-python-wheel -- --python <version> --out-dir dist/wheels/<wheel-case>` plus `--target <triple>` for Maturin builds and smoke-tests the wheel on its target Python(s) | One `dist/wheels/<wheel-case>/*.whl` as `<prefix>-wheel-<wheel-case>` |
-| `release-bundle` · S | Sdist and all active W rows | `release-bundle` checks SHA, verifies exact expected case set, runs `twine check --strict`, writes unchanged files + checksums | `release-bundle/python/` and `release-bundle/SHA256SUMS` as `<prefix>-bundle` |
+| `release-bundle` · S | Sdist and all active W rows (or combined with build for pure Python) | `release-bundle` collects sdist + built wheels, verifies unique names and version match, runs `twine check --strict`, writes unchanged files + checksums | `release-bundle/python/` and `release-bundle/SHA256SUMS` as `<prefix>-bundle` |
 
 ### Local file operations
 
-1. **Build and smoke-test one file.** Start each producer with an empty case directory. Use `setuptools` through `uv` for pure Python and locked `maturin` (with `--zig` and `manylinux2014` on Linux) for native wheels. Install into a clean temporary environment outside the checkout via `uv pip install --reinstall-package <project_name>` (building the sdist in isolation when testing `.tar.gz`), then import `<package_name>` and, when present, `<package_name>._native`.
-2. **Assemble the verified bundle.** `release-bundle` takes the list of expected active wheel case IDs plus the sdist. Require one file per case, reject missing, extra, or duplicate files, verify project and version agreement, and run `twine check --strict`. Copy the unchanged files into `release-bundle/python/` and record SHA-256 digests in `release-bundle/SHA256SUMS`. Keep checksums, notes, and `.crate` archives outside `release-bundle/python/`.
+1. **Build and smoke-test distributions.** Start each producer with an empty output directory. Use `setuptools` through `uv build` for pure Python and locked `maturin` (with `--zig` and `manylinux2014` on Linux) for native wheels. Install into an isolated temporary `uv` environment outside the checkout via `uv run --isolated --no-project --reinstall-package <project_name> --with <artifact>` (building the sdist in isolation when testing `.tar.gz`), then import `<package_name>` and, when present, `<package_name>._native` under `python -I`.
+2. **Assemble the verified bundle.** `release-bundle` collects the sdist and all built wheels under `dist/wheels`, rejects missing or duplicate files, verifies project and version agreement against Commitizen, and runs `twine check --strict`. Copy the unchanged files into `release-bundle/python/` and record SHA-256 digests in `release-bundle/SHA256SUMS`. Keep checksums, notes, and `.crate` archives outside `release-bundle/python/`.
 3. **Optional TestPyPI rehearsal.** TestPyPI is not a mandatory CI gate (per [ADR 0003](../{{cookiecutter.project_name}}/docs/decisions/0003-provider-neutral-tag-releases.md)). Maintainers who want an explicit index rehearsal can run `nox -s publish-python -- --index testpypi release-bundle/python/*` locally.
 
 ### Publication from a tag

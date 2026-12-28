@@ -44,7 +44,7 @@ jobs:
           python-version: "{{ cookiecutter.max_python_version }}"
 
       - name: Validate release metadata and locks
-        run: uv run --locked --only-group automation nox -s release-check -- --expected-sha "{{ "${{ github.event.pull_request.head.sha || github.sha }}" }}"
+        run: uv run --locked --only-group automation nox -s release-check
 
   build:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')

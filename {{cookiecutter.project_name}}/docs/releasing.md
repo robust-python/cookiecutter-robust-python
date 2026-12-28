@@ -17,7 +17,7 @@ uv run --locked --only-group automation nox -s release-notes -- <version-or-tag>
 uv run --locked --only-group automation nox -s build-python
 uv run --locked --only-group automation nox -s build-python-sdist -- --out-dir dist/sdist
 uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir dist/wheels/<case> [--python <version>]{% if cookiecutter.add_rust_extension %} [--target <triple>]{% endif %}
-uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-case <case>
+uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle
 uv run --locked --only-group automation nox -s publish-python -- --index <pypi|testpypi> release-bundle/python/*  # pass explicit file paths in Windows PowerShell
 {% if cookiecutter.add_rust_extension %}uv run --locked --only-group automation nox -s package-rust
 {% endif %}{% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}uv run --locked --only-group automation nox -s check-rust-semver
@@ -49,7 +49,7 @@ Protect `v*` tags and create a protected `pypi`{% if cookiecutter.add_rust_exten
 - **PyPI (`publish-python`):** On GitLab.com, register `.gitlab-ci.yml` as a PyPI Trusted Publisher for the `pypi` environment; `uv publish --trusted-publishing automatic` exchanges `PYPI_ID_TOKEN` automatically when `UV_PUBLISH_TOKEN` is unset. On self-managed GitLab, configure a masked, protected, project-scoped `UV_PUBLISH_TOKEN` variable scoped to the `pypi` environment.
 {% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}- **crates.io (`publish-rust`):** Configure a masked, protected, crate-scoped `CARGO_REGISTRY_TOKEN` variable scoped to the `crates-io` environment (works on both GitLab.com and self-managed GitLab). GitLab.com projects can alternatively configure crates.io Trusted Publishing when desired.
 {% endif %}
-- **Runner tiers:** Default CI enables only GitLab.com free-tier hosted runners (`linux-x64`, `linux-arm64`, `windows-x64`). Uncomment the `.macos-arm64` (paid/OSS hosted) and `.macos-x64` (self-hosted) blocks in `.gitlab/ci/`—and add their cases to `release-bundle`—when you want prebuilt macOS wheels. Without macOS runners enabled, macOS users install from the verified source distribution.
+- **Runner tiers:** Default CI enables only GitLab.com free-tier hosted runners (`linux-x64`, `linux-arm64`, `windows-x64`). Uncomment the `.macos-arm64` (paid/OSS hosted) and `.macos-x64` (self-hosted) blocks in `.gitlab/ci/`—and add their wheel jobs to `release-bundle`'s `needs`—when you want prebuilt macOS wheels. Without macOS runners enabled, macOS users install from the verified source distribution.
 {% else %}
 ### Bitbucket setup
 
@@ -58,7 +58,7 @@ Protect `v*` tags and configure Bitbucket Deployment environments so registry to
 - **PyPI (`publish-python`):** Create a `pypi` deployment environment and store a secured, project-scoped `UV_PUBLISH_TOKEN` variable in it.
 {% if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}- **crates.io (`publish-rust`):** Create a `crates-io` deployment environment and store a secured, crate-scoped `CARGO_REGISTRY_TOKEN` variable in it.
 {% endif %}
-- **Runner tiers:** Default CI enables only Bitbucket Cloud free-tier `linux-x64` runners. Uncomment the paid `linux-arm64` and self-hosted Windows/macOS blocks in `bitbucket-pipelines.yml`—and add their cases to `release-bundle`—when those runners are available. Without those runners enabled, users on omitted platforms install from the verified source distribution.
+- **Runner tiers:** Default CI enables only Bitbucket Cloud free-tier `linux-x64` runners. Uncomment the paid `linux-arm64` and self-hosted Windows/macOS blocks in `bitbucket-pipelines.yml` when those runners are available. Without those runners enabled, users on omitted platforms install from the verified source distribution.
 - **Release record:** Bitbucket Cloud has no native GitHub/GitLab Release object. Tag pipelines retain `release-bundle/` and `release-notes.md` as artifacts for 14 days alongside the annotated tag and committed `CHANGELOG.md`.
 {% endif %}
 

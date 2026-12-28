@@ -27,14 +27,31 @@ release-notes:
       - release-notes.md
     expire_in: 14 days
 
+{%- if not cookiecutter.add_rust_extension %}
+
+release-bundle:
+  stage: build
+  extends:
+    - .linux-x64
+    - .release-build-rules
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git checkout --detach "$RELEASE_SHA"
+    - uv python install "{{ cookiecutter.min_python_version }}"
+    - uv run --locked --only-group automation nox -s build-python
+    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle
+  artifacts:
+    paths:
+      - release-bundle/
+    expire_in: 14 days
+{%- else %}
+
 build-python-sdist:
   stage: build
   extends:
-{%- if cookiecutter.add_rust_extension %}
     - .linux-x64-rust
-{%- else %}
-    - .linux-x64
-{%- endif %}
     - .release-build-rules
   variables:
     GIT_DEPTH: "0"
@@ -47,24 +64,6 @@ build-python-sdist:
     paths:
       - dist/sdist/*.tar.gz
     expire_in: 14 days
-{%- if not cookiecutter.add_rust_extension %}
-
-build-python-wheel:
-  stage: build
-  extends:
-    - .linux-x64
-    - .release-build-rules
-  variables:
-    GIT_DEPTH: "0"
-  script:
-    - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
-    - git checkout --detach "$RELEASE_SHA"
-    - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}" --python "{{ cookiecutter.max_python_version }}"
-  artifacts:
-    paths:
-      - dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}/*.whl
-    expire_in: 14 days
-{%- else %}
 
 build-python-wheel-linux-x64:
   stage: build
@@ -162,7 +161,7 @@ build-python-wheel-windows-x64:
       - dist/wheels/
     expire_in: 14 days
 
-# Optional paid/OSS hosted macOS ARM64 wheel job (also add to release-bundle needs & expected cases):
+# Optional paid/OSS hosted macOS ARM64 wheel job (also add to release-bundle needs):
 # build-python-wheel-macos-arm64:
 #   stage: build
 #   extends:
@@ -195,7 +194,7 @@ build-python-wheel-windows-x64:
 #       - dist/wheels/
 #     expire_in: 14 days
 
-# Optional self-hosted macOS Intel wheel job (also add to release-bundle needs & expected cases):
+# Optional self-hosted macOS Intel wheel job (also add to release-bundle needs):
 # build-python-wheel-macos-x64:
 #   stage: build
 #   extends:
@@ -227,8 +226,7 @@ build-python-wheel-windows-x64:
 #     paths:
 #       - dist/wheels/
 #     expire_in: 14 days
-{%- endif %}
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+{%- if cookiecutter.publish_rust_package %}
 
 package-rust:
   stage: build
@@ -257,10 +255,6 @@ release-bundle:
   needs:
     - job: build-python-sdist
       artifacts: true
-{%- if not cookiecutter.add_rust_extension %}
-    - job: build-python-wheel
-      artifacts: true
-{%- else %}
     - job: build-python-wheel-linux-x64
       artifacts: true
     - job: build-python-wheel-linux-arm64
@@ -271,18 +265,12 @@ release-bundle:
     #   artifacts: true
     # - job: build-python-wheel-macos-x64
     #   artifacts: true
-{%- endif %}
   script:
     - RELEASE_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
     - git checkout --detach "$RELEASE_SHA"
-{%- if not cookiecutter.add_rust_extension %}
-    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$RELEASE_SHA" --expected-case python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
-{%- elif cookiecutter.rust_python_abi == 'abi3' %}
-    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$RELEASE_SHA" --expected-case linux-x64-abi3 --expected-case linux-arm64-abi3 --expected-case windows-x64-abi3
-{%- else %}
-    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$RELEASE_SHA"{% for version in cookiecutter.python_versions %}{% for platform in ['linux-x64', 'linux-arm64', 'windows-x64'] %} --expected-case {{ platform }}-py{{ version.replace('.', '') }}{% endfor %}{% endfor %}
-{%- endif %}
+    - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle
   artifacts:
     paths:
       - release-bundle/
     expire_in: 14 days
+{%- endif %}

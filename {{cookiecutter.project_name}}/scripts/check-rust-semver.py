@@ -11,8 +11,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
-from types import TracebackType
-from typing import Protocol
+from typing import IO
 from typing import cast
 
 
@@ -28,40 +27,24 @@ class RustSemverError(Exception):
     """Raised when crates.io cannot provide a trustworthy baseline or cargo fails."""
 
 
-class _UrlResponse(Protocol):
-    """Response shape used from urllib's imprecisely typed opener."""
-
-    def __enter__(self) -> "_UrlResponse": ...
-
-    def __exit__(
-        self,
-        exception_type: type[BaseException] | None,
-        exception: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None: ...
-
-    def read(self) -> bytes: ...
-
-
-def _fetch_crates_io_payload(crate_name: str, user_agent: str) -> object | None:
-    """Fetch crates.io metadata JSON, returning None only on HTTP 404."""
+def has_stable_baseline(crate_name: str = CRATE_NAME, user_agent: str = USER_AGENT) -> bool:
+    """Return whether crates.io reports a stable release for crate_name (False on HTTP 404 or null)."""
     quoted = urllib.parse.quote(crate_name, safe="")
     request = urllib.request.Request(
         f"https://crates.io/api/v1/crates/{quoted}",
         headers={"User-Agent": user_agent},
     )
     try:
-        response_ctx = cast(
-            "_UrlResponse",
+        with cast(
+            "IO[bytes]",
             urllib.request.urlopen(request, timeout=_CRATES_IO_TIMEOUT_SECONDS),  # noqa: S310
-        )
-        with response_ctx as response:
-            return cast("object", json.loads(response.read()))
+        ) as response:
+            payload = cast("object", json.load(response))
     except urllib.error.HTTPError as error:
         status_code = error.code
         error.close()
         if status_code == _HTTP_NOT_FOUND:
-            return None
+            return False
         raise RustSemverError(f"crates.io returned HTTP {status_code}.") from error
     except (
         urllib.error.URLError,
@@ -73,21 +56,12 @@ def _fetch_crates_io_payload(crate_name: str, user_agent: str) -> object | None:
     ) as error:
         raise RustSemverError("crates.io did not return a valid baseline response.") from error
 
-
-def has_stable_baseline(crate_name: str = CRATE_NAME, user_agent: str = USER_AGENT) -> bool:
-    """Return whether crates.io reports a stable release for crate_name."""
-    payload = _fetch_crates_io_payload(crate_name, user_agent)
-    if payload is None:
-        return False
     if not isinstance(payload, dict):
         raise RustSemverError("crates.io returned a non-object response.")
     crate = cast("dict[object, object]", payload).get("crate")
-    if not isinstance(crate, dict):
-        raise RustSemverError("crates.io omitted the crate metadata object.")
-    metadata = cast("dict[object, object]", crate)
-    if "max_stable_version" not in metadata:
-        raise RustSemverError("crates.io omitted the stable-version field.")
-    version = metadata["max_stable_version"]
+    if not isinstance(crate, dict) or "max_stable_version" not in crate:
+        raise RustSemverError("crates.io omitted crate stable-version metadata.")
+    version = cast("dict[object, object]", crate)["max_stable_version"]
     if version is None:
         return False
     if not isinstance(version, str) or not version.strip():
@@ -114,10 +88,7 @@ def check_rust_semver() -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse CLI arguments, run the Rust SemVer check, and return a process exit code."""
-    parser = argparse.ArgumentParser(
-        prog="check-rust-semver.py",
-        description="Compare the public Rust core crate API against its latest stable crates.io release.",
-    )
+    parser = argparse.ArgumentParser(prog="check-rust-semver.py", description=__doc__)
     _ = parser.parse_args(list(argv) if argv is not None else None)
     try:
         check_rust_semver()

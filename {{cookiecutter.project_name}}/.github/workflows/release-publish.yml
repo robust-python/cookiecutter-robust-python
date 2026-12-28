@@ -43,7 +43,7 @@ jobs:
         run: git fetch origin main:refs/remotes/origin/main --tags
 
       - name: Validate release metadata, locks, and annotated tag
-        run: uv run --locked --only-group automation nox -s release-check -- --tag "{{ "${{ github.ref_name }}" }}" --expected-sha "{{ "${{ github.sha }}" }}"
+        run: uv run --locked --only-group automation nox -s release-check -- --tag "{{ "${{ github.ref_name }}" }}"
 
   build:
     name: Build and Bundle Release Artifacts

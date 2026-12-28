@@ -1,4 +1,4 @@
-"""Release version preparation, metadata validation, changelog notes, and Git tagging."""
+"""Release version preparation, metadata/tag validation, and changelog extraction."""
 
 import argparse
 import json
@@ -14,9 +14,7 @@ from typing import cast
 REPO_ROOT: Path = Path(__file__).resolve().parent.parent
 CHANGELOG: Path = REPO_ROOT / "CHANGELOG.md"
 ADD_RUST_EXTENSION: bool = {{"True" if cookiecutter.add_rust_extension else "False"}}
-PUBLISH_RUST_PACKAGE: bool = {{"True" if cookiecutter.publish_rust_package else "False"}}
 RUST_WORKSPACE_MANIFEST: Path = REPO_ROOT / "rust" / "Cargo.toml"
-RUST_CORE_MANIFEST: Path = REPO_ROOT / "rust" / "core" / "Cargo.toml"
 
 SEMVER_PATTERN: re.Pattern[str] = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?$")
 INCREMENT_KEYWORDS: frozenset[str] = frozenset({"MAJOR", "MINOR", "PATCH"})
@@ -36,6 +34,17 @@ class ReleaseError(Exception):
     """Raised when a release precondition, command, or metadata check fails."""
 
 
+class _CliArgs(argparse.Namespace):
+    """Typed argparse namespace for release CLI subcommands."""
+
+    command: str = ""
+    requested_version: str | None = None
+    prerelease: str | None = None
+    tag: str | None = None
+    main_ref: str = "origin/main"
+    output_path: Path | None = None
+
+
 def _tool(name: str) -> str:
     """Resolve a dev tool from the active virtual environment without escaping to ambient PATH."""
     if sys.executable:
@@ -49,7 +58,7 @@ def _tool(name: str) -> str:
 
 
 def _run(*command: str | Path, capture: bool = False) -> str:
-    """Run one subprocess at REPO_ROOT without echoing potentially sensitive trailing arguments."""
+    """Run one subprocess at REPO_ROOT and translate failures cleanly."""
     argv = tuple(str(part) for part in command)
     try:
         completed = subprocess.run(
@@ -189,16 +198,6 @@ def _validate_semver(value: str, *, label: str) -> str:
     if SEMVER_PATTERN.fullmatch(value) is None:
         raise ReleaseError(f"{label} {value!r} must match SemVer2 (X.Y.Z or X.Y.Z-rc.N).")
     return value
-
-
-def _verify_head_sha(expected_sha: str) -> None:
-    """Require HEAD to match the exact expected commit SHA."""
-    normalized = expected_sha.strip()
-    if not normalized:
-        raise ReleaseError("Expected commit SHA must not be empty.")
-    actual_sha = _require_output("git", "rev-parse", "HEAD")
-    if actual_sha != normalized:
-        raise ReleaseError(f"Checked-out commit {actual_sha} does not match expected {normalized}.")
 
 
 def extract_changelog_section(changelog: Path, version: str) -> str:
@@ -341,8 +340,7 @@ def prepare_release(requested: str | None = None, *, prerelease: str | None = No
     explicit_version, bump_args = _parse_prepare_request(requested, prerelease=prerelease)
     branch, has_origin = _validate_prepare_context()
     if explicit_version is not None:
-        current_version = _cz_version()
-        if explicit_version == current_version:
+        if explicit_version == _cz_version():
             raise ReleaseError(f"Requested release version {explicit_version!r} matches current version.")
         version = explicit_version
     else:
@@ -375,8 +373,8 @@ def prepare_release(requested: str | None = None, *, prerelease: str | None = No
     return version
 
 
-def _verify_annotated_tag(tag: str, *, expected_version: str, main_ref: str, expected_sha: str | None) -> None:
-    """Validate an annotated vX.Y.Z[-rc.N] tag against Commitizen, target commit, and main_ref."""
+def _verify_annotated_tag(tag: str, *, expected_version: str, main_ref: str) -> None:
+    """Validate an annotated vX.Y.Z[-rc.N] tag against Commitizen, HEAD, and main_ref."""
     if not tag.startswith("v"):
         raise ReleaseError(f"Release tag {tag!r} must start with 'v'.")
     _ = _validate_semver(tag.removeprefix("v"), label="Release tag")
@@ -385,23 +383,16 @@ def _verify_annotated_tag(tag: str, *, expected_version: str, main_ref: str, exp
         raise ReleaseError(f"Release tag {tag!r} does not match {expected_tag!r}.")
     if _require_output("git", "cat-file", "-t", f"refs/tags/{tag}") != "tag":
         raise ReleaseError(f"Release tag {tag!r} must be annotated.")
-    target_sha = expected_sha.strip() if expected_sha is not None else _require_output("git", "rev-parse", "HEAD")
+    head_sha = _require_output("git", "rev-parse", "HEAD")
     tagged_commit = _require_output("git", "rev-parse", f"refs/tags/{tag}^0")
-    if tagged_commit != target_sha:
-        raise ReleaseError(f"Release tag {tag!r} targets {tagged_commit}, expected {target_sha}.")
+    if tagged_commit != head_sha:
+        raise ReleaseError(f"Release tag {tag!r} targets {tagged_commit}, expected HEAD {head_sha}.")
     if not _is_ancestor(f"refs/tags/{tag}^0", main_ref):
         raise ReleaseError(f"Release tag {tag!r} is not contained in {main_ref!r}.")
 
 
-def check_release(
-    *,
-    expected_sha: str | None = None,
-    tag: str | None = None,
-    main_ref: str = "origin/main",
-) -> str:
-    """Validate version, changelog, lockfiles, and optional commit SHA and annotated tag."""
-    if expected_sha is not None:
-        _verify_head_sha(expected_sha)
+def check_release(*, tag: str | None = None, main_ref: str = "origin/main") -> str:
+    """Validate version, changelog, lockfiles, and optional annotated tag."""
     version = _validate_semver(_cz_version(), label="Commitizen version")
     _ = extract_changelog_section(CHANGELOG, version)
     _ = _run("uv", "lock", "--check")
@@ -411,7 +402,7 @@ def check_release(
         normalized_main_ref = main_ref.strip()
         if not normalized_main_ref:
             raise ReleaseError("--main-ref must not be empty.")
-        _verify_annotated_tag(tag, expected_version=version, main_ref=normalized_main_ref, expected_sha=expected_sha)
+        _verify_annotated_tag(tag, expected_version=version, main_ref=normalized_main_ref)
     return version
 
 
@@ -433,49 +424,6 @@ def write_release_notes(requested_version: str | None = None, output_path: Path 
     return destination
 
 
-def create_release_tag(requested_version: str | None = None) -> str:
-    """Create a local annotated Git tag for the prepared release version on a clean tree."""
-    _require_clean_worktree("tagging a release")
-    project_version = _cz_version()
-    target_version = project_version if requested_version is None else requested_version.strip().removeprefix("v")
-    _ = _validate_semver(target_version, label="Requested tag version")
-    if target_version != project_version:
-        raise ReleaseError(
-            f"Requested tag 'v{target_version}' does not match Commitizen project version {project_version!r}."
-        )
-    tag = f"v{target_version}"
-    if _git_ref_exists(f"refs/tags/{tag}"):
-        raise ReleaseError(f"Release tag {tag!r} already exists.")
-    _ = _run("git", "tag", "--annotate", tag, "--message", f"Release {tag}")
-    return tag
-
-
-def publish_rust() -> None:
-    """Publish the reusable Rust core crate from a validated stable annotated tag."""
-    if not (ADD_RUST_EXTENSION and PUBLISH_RUST_PACKAGE):
-        raise ReleaseError("Rust crate publication is disabled for this project.")
-    raw_tags = _run("git", "tag", "--points-at", "HEAD", capture=True)
-    release_tags = [
-        line.strip()
-        for line in raw_tags.splitlines()
-        if line.strip().startswith("v") and SEMVER_PATTERN.fullmatch(line.strip().removeprefix("v")) is not None
-    ]
-    if not release_tags:
-        raise ReleaseError("HEAD must sit on an annotated release tag before publishing to crates.io.")
-    if len(release_tags) > 1:
-        raise ReleaseError(f"Multiple release tags point at HEAD: {sorted(release_tags)!r}.")
-    tag = release_tags[0]
-    if _require_output("git", "cat-file", "-t", f"refs/tags/{tag}") != "tag":
-        raise ReleaseError(f"Release tag {tag!r} must be annotated.")
-    if "-rc." in tag:
-        raise ReleaseError(f"Refusing to publish release candidate tag {tag!r} to crates.io.")
-    project_version = _cz_version()
-    if tag != f"v{project_version}":
-        raise ReleaseError(f"Tag {tag!r} does not match Commitizen project version {project_version!r}.")
-    _verify_cargo_workspace(project_version)
-    _ = _run("cargo", "publish", "--locked", "--manifest-path", RUST_CORE_MANIFEST)
-
-
 def _build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser for release operations."""
     parser = argparse.ArgumentParser(prog="release.py")
@@ -485,8 +433,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _ = prepare_cmd.add_argument("requested_version", nargs="?", default=None)
     _ = prepare_cmd.add_argument("--prerelease", default=None)
 
-    check_cmd = subparsers.add_parser("check", help="Validate release metadata, locks, and optional tag.")
-    _ = check_cmd.add_argument("--expected-sha", default=None)
+    check_cmd = subparsers.add_parser("check", help="Validate release metadata, locks, and optional annotated tag.")
     _ = check_cmd.add_argument("--tag", default=None)
     _ = check_cmd.add_argument("--main-ref", default="origin/main")
 
@@ -494,46 +441,19 @@ def _build_parser() -> argparse.ArgumentParser:
     _ = notes_cmd.add_argument("requested_version", nargs="?", default=None)
     _ = notes_cmd.add_argument("output_path", nargs="?", type=Path, default=None)
 
-    tag_cmd = subparsers.add_parser("tag", help="Create a local annotated Git tag for the release.")
-    _ = tag_cmd.add_argument("requested_version", nargs="?", default=None)
-
-    if ADD_RUST_EXTENSION and PUBLISH_RUST_PACKAGE:
-        _ = subparsers.add_parser("publish-rust", help="Publish the Rust core crate from a stable tag.")
     return parser
-
-
-def _opt_str(namespace: argparse.Namespace, name: str) -> str | None:
-    """Read an optional string attribute from parsed argparse arguments."""
-    value: object = getattr(namespace, name, None)
-    return value if isinstance(value, str) else None
-
-
-def _opt_path(namespace: argparse.Namespace, name: str) -> Path | None:
-    """Read an optional Path attribute from parsed argparse arguments."""
-    value: object = getattr(namespace, name, None)
-    return value if isinstance(value, Path) else None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one release command and return a process exit code."""
-    args = _build_parser().parse_args(list(argv) if argv is not None else None)
-    command = _opt_str(args, "command")
+    args = _build_parser().parse_args(list(argv) if argv is not None else None, namespace=_CliArgs())
     try:
-        if command == "prepare":
-            print(prepare_release(_opt_str(args, "requested_version"), prerelease=_opt_str(args, "prerelease")))
-        elif command == "check":
-            raw_main_ref = _opt_str(args, "main_ref")
-            _ = check_release(
-                expected_sha=_opt_str(args, "expected_sha"),
-                tag=_opt_str(args, "tag"),
-                main_ref="origin/main" if raw_main_ref is None else raw_main_ref,
-            )
-        elif command == "notes":
-            _ = write_release_notes(_opt_str(args, "requested_version"), _opt_path(args, "output_path"))
-        elif command == "tag":
-            print(create_release_tag(_opt_str(args, "requested_version")))
-        elif command == "publish-rust":
-            publish_rust()
+        if args.command == "prepare":
+            print(prepare_release(args.requested_version, prerelease=args.prerelease))
+        elif args.command == "check":
+            _ = check_release(tag=args.tag, main_ref=args.main_ref)
+        elif args.command == "notes":
+            _ = write_release_notes(args.requested_version, args.output_path)
     except ReleaseError as error:
         print(error, file=sys.stderr)
         return 2

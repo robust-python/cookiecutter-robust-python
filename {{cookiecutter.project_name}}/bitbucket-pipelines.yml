@@ -349,7 +349,7 @@ definitions:
 {%- endif %}
           - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping release-check: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
           - git checkout --detach "$BITBUCKET_COMMIT"
-          - uv run --locked --only-group automation nox -s release-check -- --expected-sha "$BITBUCKET_COMMIT"
+          - uv run --locked --only-group automation nox -s release-check
 
     - step: &release-check-tag
         name: Validate Annotated Release Tag
@@ -373,7 +373,7 @@ definitions:
           - uv python install "{{ cookiecutter.max_python_version }}"
 {%- endif %}
           - git fetch origin main:refs/remotes/origin/main --tags
-          - uv run --locked --only-group automation nox -s release-check -- --tag "$BITBUCKET_TAG" --expected-sha "$BITBUCKET_COMMIT"
+          - uv run --locked --only-group automation nox -s release-check -- --tag "$BITBUCKET_TAG"
 
     - step: &release-notes
         name: Render Release Notes
@@ -391,50 +391,47 @@ definitions:
         artifacts:
           - release-notes.md
 
+{%- if not cookiecutter.add_rust_extension %}
+
+    - step: &release-bundle
+        name: Build, Smoke-Test, and Bundle Python Distributions
+        clone:
+          depth: full
+        caches:
+          - uv-deps
+        script:
+          - export UV_CACHE_DIR=.uv-cache
+          - export UV_LINK_MODE=copy
+          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping release-bundle: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
+          - git checkout --detach "$BITBUCKET_COMMIT"
+          - uv python install "{{ cookiecutter.min_python_version }}"
+          - uv run --locked --only-group automation nox -s build-python
+          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle
+        artifacts:
+          - release-bundle/**
+{%- else %}
+
     - step: &build-python-sdist
         name: Build and Smoke-Test Python sdist
-{%- if cookiecutter.add_rust_extension %}
         image: rust:bookworm
         caches:
           - uv-deps
           - cargo-deps
-{%- else %}
-        caches:
-          - uv-deps
-{%- endif %}
         clone:
           depth: full
         script:
           - export UV_CACHE_DIR=.uv-cache
           - export UV_LINK_MODE=copy
-{%- if cookiecutter.add_rust_extension %}
           - curl -LsSf https://astral.sh/uv/install.sh | sh
           - export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
           - uv python install "{{ cookiecutter.max_python_version }}"
-{%- endif %}
           - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping build-python-sdist: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
           - git checkout --detach "$BITBUCKET_COMMIT"
           - uv python install "{{ cookiecutter.min_python_version }}"
           - uv run --locked --only-group automation nox -s build-python-sdist -- --out-dir dist/sdist
         artifacts:
           - dist/sdist/**
-{%- if not cookiecutter.add_rust_extension %}
-
-    - step: &build-python-wheel
-        name: Build and Smoke-Test Python Wheel
-        clone:
-          depth: full
-        caches:
-          - uv-deps
-        script:
-          - export UV_CACHE_DIR=.uv-cache
-          - export UV_LINK_MODE=copy
-          - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping build-python-wheel: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
-          - git checkout --detach "$BITBUCKET_COMMIT"
-          - uv run --locked --only-group automation nox -s build-python-wheel -- --out-dir "dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}" --python "{{ cookiecutter.max_python_version }}"
-        artifacts:
-          - dist/wheels/python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}/**
-{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
 
     - step: &build-python-wheel-linux-x64-abi3
         name: Build and Smoke-Test Wheel (linux-x64-abi3)
@@ -459,7 +456,7 @@ definitions:
         artifacts:
           - dist/wheels/linux-x64-abi3/**
 
-    # Optional paid ARM Linux & self-hosted Windows/macOS wheel steps (also update release-bundle expected cases):
+    # Optional paid ARM Linux & self-hosted Windows/macOS wheel steps:
     # - step: &build-python-wheel-linux-arm64-abi3
     #     name: Build and Smoke-Test Wheel (linux-arm64-abi3)
     #     runtime:
@@ -550,7 +547,7 @@ definitions:
           - dist/wheels/linux-x64-py{{ version.replace('.', '') }}/**
 {%- endfor %}
 
-    # Optional paid ARM Linux & self-hosted Windows/macOS per-version CPython wheel steps (also update release-bundle expected cases):
+    # Optional paid ARM Linux & self-hosted Windows/macOS per-version CPython wheel steps:
 {%- for version in cookiecutter.python_versions %}
     # - step: &build-python-wheel-linux-arm64-py{{ version.replace('.', '') }}
     #     name: Build and Smoke-Test Wheel (linux-arm64-py{{ version.replace('.', '') }})
@@ -611,7 +608,7 @@ definitions:
     #       - dist/wheels/macos-x64-py{{ version.replace('.', '') }}/**
 {%- endfor %}
 {%- endif %}
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+{%- if cookiecutter.publish_rust_package %}
 
     - step: &check-rust-semver
         name: Check Public Rust API Compatibility
@@ -663,15 +660,10 @@ definitions:
           - export UV_LINK_MODE=copy
           - if [ -n "${BITBUCKET_PR_DESTINATION_BRANCH:-}" ] && [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then echo "Skipping release-bundle: PR targets $BITBUCKET_PR_DESTINATION_BRANCH, not main"; exit 0; fi
           - git checkout --detach "$BITBUCKET_COMMIT"
-{%- if not cookiecutter.add_rust_extension %}
-          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$BITBUCKET_COMMIT" --expected-case python-any-py{{ cookiecutter.max_python_version.replace('.', '') }}
-{%- elif cookiecutter.rust_python_abi == 'abi3' %}
-          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$BITBUCKET_COMMIT" --expected-case linux-x64-abi3
-{%- else %}
-          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle --expected-sha "$BITBUCKET_COMMIT"{% for version in cookiecutter.python_versions %} --expected-case linux-x64-py{{ version.replace('.', '') }}{% endfor %}
-{%- endif %}
+          - uv run --locked --only-group automation nox -s release-bundle -- --sdist-dir dist/sdist --wheels-dir dist/wheels --out-dir release-bundle
         artifacts:
           - release-bundle/**
+{%- endif %}
 
     - step: &publish-python
         name: Publish Python Distributions to PyPI
@@ -731,12 +723,16 @@ pipelines:
 {%- endif %}
       - step: *coverage
       - step: *release-check
+{%- if not cookiecutter.add_rust_extension %}
+      - parallel:
+          steps:
+            - step: *release-bundle
+            - step: *release-notes
+{%- else %}
       - parallel:
           steps:
             - step: *build-python-sdist
-{%- if not cookiecutter.add_rust_extension %}
-            - step: *build-python-wheel
-{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
             - step: *build-python-wheel-linux-x64-abi3
 {%- else %}
 {%- for version in cookiecutter.python_versions %}
@@ -744,11 +740,12 @@ pipelines:
 {%- endfor %}
 {%- endif %}
             - step: *release-notes
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+{%- if cookiecutter.publish_rust_package %}
             - step: *check-rust-semver
             - step: *package-rust
 {%- endif %}
       - step: *release-bundle
+{%- endif %}
 
     'hotfix/*':
       - parallel:
@@ -773,12 +770,16 @@ pipelines:
 {%- endif %}
       - step: *coverage
       - step: *release-check
+{%- if not cookiecutter.add_rust_extension %}
+      - parallel:
+          steps:
+            - step: *release-bundle
+            - step: *release-notes
+{%- else %}
       - parallel:
           steps:
             - step: *build-python-sdist
-{%- if not cookiecutter.add_rust_extension %}
-            - step: *build-python-wheel
-{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
             - step: *build-python-wheel-linux-x64-abi3
 {%- else %}
 {%- for version in cookiecutter.python_versions %}
@@ -786,11 +787,12 @@ pipelines:
 {%- endfor %}
 {%- endif %}
             - step: *release-notes
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+{%- if cookiecutter.publish_rust_package %}
             - step: *check-rust-semver
             - step: *package-rust
 {%- endif %}
       - step: *release-bundle
+{%- endif %}
 
     '**':
       - parallel:
@@ -866,12 +868,16 @@ pipelines:
     # Release candidates build, smoke-test, and retain release-bundle + release-notes.md without publishing.
     'v*-rc*':
       - step: *release-check-tag
+{%- if not cookiecutter.add_rust_extension %}
+      - parallel:
+          steps:
+            - step: *release-bundle
+            - step: *release-notes
+{%- else %}
       - parallel:
           steps:
             - step: *build-python-sdist
-{%- if not cookiecutter.add_rust_extension %}
-            - step: *build-python-wheel
-{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
             - step: *build-python-wheel-linux-x64-abi3
 {%- else %}
 {%- for version in cookiecutter.python_versions %}
@@ -879,21 +885,26 @@ pipelines:
 {%- endfor %}
 {%- endif %}
             - step: *release-notes
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+{%- if cookiecutter.publish_rust_package %}
             - step: *check-rust-semver
             - step: *package-rust
 {%- endif %}
       - step: *release-bundle
+{%- endif %}
 
     # Stable tags build, smoke-test, assemble the bundle, and publish automatically.
     'v*':
       - step: *release-check-tag
+{%- if not cookiecutter.add_rust_extension %}
+      - parallel:
+          steps:
+            - step: *release-bundle
+            - step: *release-notes
+{%- else %}
       - parallel:
           steps:
             - step: *build-python-sdist
-{%- if not cookiecutter.add_rust_extension %}
-            - step: *build-python-wheel
-{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
             - step: *build-python-wheel-linux-x64-abi3
 {%- else %}
 {%- for version in cookiecutter.python_versions %}
@@ -901,11 +912,12 @@ pipelines:
 {%- endfor %}
 {%- endif %}
             - step: *release-notes
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+{%- if cookiecutter.publish_rust_package %}
             - step: *check-rust-semver
             - step: *package-rust
 {%- endif %}
       - step: *release-bundle
+{%- endif %}
 {%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
       - parallel:
           steps:
@@ -951,12 +963,16 @@ pipelines:
 
     release-review:
       - step: *release-check
+{%- if not cookiecutter.add_rust_extension %}
+      - parallel:
+          steps:
+            - step: *release-bundle
+            - step: *release-notes
+{%- else %}
       - parallel:
           steps:
             - step: *build-python-sdist
-{%- if not cookiecutter.add_rust_extension %}
-            - step: *build-python-wheel
-{%- elif cookiecutter.rust_python_abi == 'abi3' %}
+{%- if cookiecutter.rust_python_abi == 'abi3' %}
             - step: *build-python-wheel-linux-x64-abi3
 {%- else %}
 {%- for version in cookiecutter.python_versions %}
@@ -964,8 +980,9 @@ pipelines:
 {%- endfor %}
 {%- endif %}
             - step: *release-notes
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
+{%- if cookiecutter.publish_rust_package %}
             - step: *check-rust-semver
             - step: *package-rust
 {%- endif %}
       - step: *release-bundle
+{%- endif %}

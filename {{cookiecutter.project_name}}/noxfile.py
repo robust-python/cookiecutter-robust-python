@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 import shlex
 import shutil
 {%- if (not cookiecutter.add_rust_extension) or cookiecutter.publish_rust_package %}
@@ -10,6 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 from textwrap import dedent
+from typing import TypeVar
 
 import nox
 from nox.command import CommandFailed
@@ -69,6 +71,29 @@ BUILD: str = "build"
 RELEASE: str = "release"
 QUALITY: str = "quality"
 
+_SEMVER_RE: re.Pattern[str] = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?$")
+_PRERELEASE_RE: re.Pattern[str] = re.compile(r"(?:a|b|rc|dev|alpha|beta)[._-]?\d+", re.IGNORECASE)
+_TESTPYPI_URL: str = "https://test.pypi.org/legacy/"
+
+
+_NamespaceT = TypeVar("_NamespaceT", bound=argparse.Namespace)
+
+
+class _PublishArgs(argparse.Namespace):
+    """Typed argparse namespace for publish-python session options."""
+
+    artifacts: list[Path] | None = None
+    index: str = "pypi"
+    publish_url: str | None = None
+    trusted_publishing: str = "automatic"
+    allow_prerelease: bool = False
+
+
+class _TagArgs(argparse.Namespace):
+    """Typed argparse namespace for release-tag session options."""
+
+    requested_version: str | None = None
+
 
 def _sync_session(session: Session, *, group: str, install_project: bool) -> None:
     """Sync one locked dependency group into the session's virtual environment."""
@@ -105,6 +130,48 @@ def _run_release_script(session: Session, script: str, command: str) -> None:
     _sync_session(session, group="dev", install_project=False)
     session.log(f"Running release command '{command}' with py{session.python}...")
     session.run("python", SCRIPTS_FOLDER / script, command, *session.posargs)
+
+
+def _capture(session: Session, *command: str | Path, external: bool = False) -> str:
+    """Run one silent command inside a Nox session and return stripped standard output."""
+    result: object = session.run(*command, silent=True, external=external)
+    return result.strip() if isinstance(result, str) else ""
+
+
+def _parse_session_args(
+    session: Session,
+    parser: argparse.ArgumentParser,
+    namespace: _NamespaceT,
+) -> _NamespaceT:
+    """Parse session.posargs cleanly, translating parser errors to session.error."""
+    try:
+        return parser.parse_args(session.posargs, namespace=namespace)
+    except (argparse.ArgumentError, SystemExit) as error:
+        session.error(f"Invalid session arguments: {error}")
+
+
+def _guard_prerelease_pypi(session: Session, artifacts: tuple[Path, ...]) -> None:
+    """Block accidental prerelease uploads to production PyPI."""
+    try:
+        tags_output = _capture(session, "git", "tag", "--points-at", "HEAD", external=True)
+    except CommandFailed:
+        tags_output = ""
+    for raw_tag in (line.strip() for line in tags_output.splitlines() if line.strip()):
+        if raw_tag.startswith("v") and _PRERELEASE_RE.search(raw_tag.removeprefix("v")) is not None:
+            session.error(
+                f"Refusing to publish prerelease tag {raw_tag!r} to PyPI. Pass --allow-prerelease to override."
+            )
+    for artifact in artifacts:
+        name = artifact.name
+        version_part = (
+            name.removesuffix(".whl").split("-")[1]
+            if name.endswith(".whl") and len(name.removesuffix(".whl").split("-")) in {5, 6}
+            else name.removesuffix(".tar.gz").rsplit("-", maxsplit=1)[-1]
+        )
+        if _PRERELEASE_RE.search(version_part) is not None:
+            session.error(
+                f"Refusing to publish prerelease artifact {name!r} to PyPI. Pass --allow-prerelease to override."
+            )
 {%- if cookiecutter.add_rust_extension %}
 
 
@@ -553,8 +620,24 @@ def release_check(session: Session) -> None:
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="release-tag", tags=[RELEASE])
 def release_tag(session: Session) -> None:
-    """Create a local annotated Git tag for the prepared release version."""
-    _run_release_script(session, "release.py", "tag")
+    """Create a local annotated Git tag for the prepared release version on a clean tree."""
+    _sync_session(session, group="dev", install_project=False)
+    parser = argparse.ArgumentParser(prog="release-tag", exit_on_error=False, allow_abbrev=False)
+    _ = parser.add_argument("requested_version", nargs="?", default=None)
+    args = _parse_session_args(session, parser, _TagArgs())
+    if _capture(session, "git", "status", "--porcelain", "--untracked-files=normal", external=True):
+        session.error("Working tree is not clean. Commit or stash changes before tagging a release.")
+    project_version = _capture(session, "cz", "version", "--project")
+    target = project_version if args.requested_version is None else args.requested_version.strip().removeprefix("v")
+    if _SEMVER_RE.fullmatch(target) is None:
+        session.error(f"Requested tag version {target!r} must match SemVer2 (X.Y.Z or X.Y.Z-rc.N).")
+    if target != project_version:
+        session.error(f"Requested tag 'v{target}' does not match Commitizen project version {project_version!r}.")
+    tag = f"v{target}"
+    if _capture(session, "git", "tag", "--list", tag, external=True):
+        session.error(f"Release tag {tag!r} already exists.")
+    session.log(f"Creating annotated release tag {tag}...")
+    session.run("git", "tag", "--annotate", tag, "--message", f"Release {tag}", external=True)
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="release-notes", tags=[RELEASE])
@@ -616,7 +699,35 @@ def release_bundle(session: Session) -> None:
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="publish-python", tags=[RELEASE])
 def publish_python(session: Session) -> None:
     """Validate and upload explicit Python distributions via uv publish."""
-    _run_release_script(session, "release-artifacts.py", "publish-python")
+    _sync_session(session, group="dev", install_project=False)
+    parser = argparse.ArgumentParser(prog="publish-python", exit_on_error=False, allow_abbrev=False)
+    _ = parser.add_argument("artifacts", nargs="+", type=Path)
+    _ = parser.add_argument("--index", choices=("pypi", "testpypi"), default="pypi")
+    _ = parser.add_argument("--publish-url", default=None)
+    _ = parser.add_argument("--trusted-publishing", choices=("automatic", "always", "never"), default="automatic")
+    _ = parser.add_argument("--allow-prerelease", action="store_true")
+    args = _parse_session_args(session, parser, _PublishArgs())
+
+    if args.publish_url is not None and not args.publish_url.strip():
+        session.error("--publish-url must not be empty.")
+    if args.publish_url is not None and args.index == "testpypi":
+        session.error("Do not combine --index testpypi with an explicit --publish-url.")
+    resolved = tuple(sorted({path.resolve() for path in (args.artifacts or [])}))
+    invalid = [p for p in resolved if not p.is_file() or not (p.suffix == ".whl" or p.name.endswith(".tar.gz"))]
+    if invalid:
+        session.error(f"Invalid Python release artifacts: {invalid!r}.")
+
+    is_testpypi = args.publish_url is None and args.index == "testpypi"
+    if not args.allow_prerelease and not is_testpypi:
+        _guard_prerelease_pypi(session, resolved)
+
+    session.run("twine", "check", "--strict", *resolved)
+    upload_args: list[str | Path] = ["uv", "publish", "--trusted-publishing", args.trusted_publishing]
+    target_url = args.publish_url if args.publish_url is not None else (_TESTPYPI_URL if is_testpypi else None)
+    if target_url is not None:
+        upload_args.extend(("--publish-url", target_url))
+    upload_args.extend(resolved)
+    session.run(*upload_args, external=True)
 {%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
 
 
@@ -629,8 +740,25 @@ def check_rust_semver(session: Session) -> None:
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="publish-rust", tags=[RELEASE])
 def publish_rust(session: Session) -> None:
-    """Publish the reusable Rust core crate to crates.io from a stable tag."""
-    _run_release_script(session, "release.py", "publish-rust")
+    """Publish the reusable Rust core crate to crates.io from a stable annotated tag."""
+    _sync_session(session, group="dev", install_project=False)
+    raw_tags = _capture(session, "git", "tag", "--points-at", "HEAD", external=True)
+    tags = [
+        t
+        for t in (line.strip() for line in raw_tags.splitlines())
+        if t.startswith("v") and _SEMVER_RE.fullmatch(t.removeprefix("v")) is not None
+    ]
+    if len(tags) != 1:
+        session.error(f"HEAD must sit on exactly one release tag before publishing to crates.io, found {tags!r}.")
+    tag = tags[0]
+    if _capture(session, "git", "cat-file", "-t", f"refs/tags/{tag}", external=True) != "tag":
+        session.error(f"Release tag {tag!r} must be annotated.")
+    if "-rc." in tag:
+        session.error(f"Refusing to publish release candidate tag {tag!r} to crates.io.")
+    project_version = _capture(session, "cz", "version", "--project")
+    if tag != f"v{project_version}":
+        session.error(f"Tag {tag!r} does not match Commitizen project version {project_version!r}.")
+    session.run("cargo", "publish", "--locked", "--manifest-path", RUST_CORE_MANIFEST, external=True)
 {%- endif %}
 
 

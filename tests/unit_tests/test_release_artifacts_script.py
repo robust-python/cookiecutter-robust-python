@@ -26,14 +26,18 @@ def _stub_tool(name: str) -> str:
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
-def test_pure_python_artifacts_script_omits_rust_options_and_constants(robust_demo: Path) -> None:
-    module = _load_artifacts_script(robust_demo, "pure_omits_rust")
-    source = (robust_demo / "scripts" / "release-artifacts.py").read_text(encoding="utf-8")
+def test_pure_python_artifacts_script_disables_rust_target_via_constant(
+    robust_demo: Path,
+    tmp_path: Path,
+) -> None:
+    module = _load_artifacts_script(robust_demo, "pure_disables_rust")
 
-    assert not hasattr(module, "RUST_PYTHON_ABI")
-    assert not hasattr(module, "_MANYLINUX_POLICY")
-    assert "maturin" not in source
-    assert "--target" not in source
+    assert module.ADD_RUST_EXTENSION is False
+    with pytest.raises(module.ArtifactError, match="only supported for Rust extension projects"):
+        _ = module.build_wheel(tmp_path / "wheels", target="x86_64-unknown-linux-gnu")
+    with pytest.raises(SystemExit) as exc_info:
+        _ = module._build_parser().parse_args(["build-wheel", "--target", "x86_64-unknown-linux-gnu"])
+    assert exc_info.value.code == 2
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

@@ -6,6 +6,7 @@ from types import ModuleType
 
 import pytest
 
+from tests.constants import COOKIECUTTER_FOLDER
 from tests.util import init_git_repo
 from tests.util import run_git
 
@@ -161,12 +162,33 @@ def test_validate_cargo_workspace_versions_rejects_invalid_metadata(
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
-@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
-def test_pure_python_release_script_omits_rust_helpers(robust_demo: Path) -> None:
-    module = _load_release_script(robust_demo, "pure_no_rust")
+@pytest.mark.parametrize(
+    ("robust_demo__add_rust_extension", "robust_demo__publish_rust_package"),
+    [(False, False), (True, False)],
+    indirect=True,
+    ids=["pure-python", "maturin-private"],
+)
+def test_release_script_gates_publish_rust_via_constants(
+    robust_demo: Path,
+    robust_demo__add_rust_extension: bool,
+) -> None:
+    module = _load_release_script(robust_demo, f"gate_pub_{robust_demo__add_rust_extension}")
 
-    assert not hasattr(module, "validate_cargo_workspace_versions")
-    assert not hasattr(module, "publish_rust")
+    assert module.ADD_RUST_EXTENSION is robust_demo__add_rust_extension
+    assert module.PUBLISH_RUST_PACKAGE is False
+    with pytest.raises(module.ReleaseError, match="Rust crate publication is disabled"):
+        module.publish_rust()
+    with pytest.raises(SystemExit) as exc_info:
+        _ = module._build_parser().parse_args(["publish-rust"])
+    assert exc_info.value.code == 2
+
+
+def test_template_scripts_avoid_jinja_block_conditionals() -> None:
+    scripts_dir = COOKIECUTTER_FOLDER / "scripts"
+    block_hits = [
+        script.name for script in sorted(scripts_dir.glob("*.py")) if "{%" in script.read_text(encoding="utf-8")
+    ]
+    assert block_hits == []
 
 
 def _init_gitflow_repo(

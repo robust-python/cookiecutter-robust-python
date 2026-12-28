@@ -13,6 +13,9 @@ from util import existing_dir
 from util import remove_readonly
 
 
+ADD_RUST_EXTENSION: bool = {{"True" if cookiecutter.add_rust_extension else "False"}}
+
+
 def main() -> None:
     """Parses args and passes through to setup_venv."""
     parser: argparse.ArgumentParser = get_parser()
@@ -49,10 +52,9 @@ def setup_venv(path: Path, python_version: str) -> None:
         ["uv", "python", "pin", python_version],
         ["uv", "venv", ".venv", "--python", python_version],
     ]
-{%- if cookiecutter.add_rust_extension %}
-    dependencies.append("cargo")
-    commands.append(["cargo", "generate-lockfile", "--manifest-path", "rust/Cargo.toml"])
-{%- endif %}
+    if ADD_RUST_EXTENSION:
+        dependencies.append("cargo")
+        commands.append(["cargo", "generate-lockfile", "--manifest-path", "rust/Cargo.toml"])
     commands.extend(
         [
             ["uv", "lock"],

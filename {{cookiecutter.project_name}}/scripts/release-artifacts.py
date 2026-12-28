@@ -21,10 +21,9 @@ PROJECT_NAME: str = "{{cookiecutter.project_name}}"
 PACKAGE_NAME: str = "{{cookiecutter.package_name}}"
 MIN_PYTHON: str = "{{cookiecutter.min_python_version}}"
 MAX_PYTHON: str = "{{cookiecutter.max_python_version}}"
-{%- if cookiecutter.add_rust_extension %}
+ADD_RUST_EXTENSION: bool = {{"True" if cookiecutter.add_rust_extension else "False"}}
 RUST_PYTHON_ABI: str = "{{cookiecutter.rust_python_abi}}"
 _MANYLINUX_POLICY: str = "2014"
-{%- endif %}
 
 _NORMALIZE_SEP: re.Pattern[str] = re.compile(r"[-_.]+")
 _SEMVER_RE: re.Pattern[str] = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?$")
@@ -185,11 +184,9 @@ def smoke_test_artifact(artifact: Path, python_request: str) -> None:
             resolved,
             cwd=working_root,
         )
-{%- if cookiecutter.add_rust_extension %}
-        import_code = f"import {PACKAGE_NAME}, {PACKAGE_NAME}._native"
-{%- else %}
-        import_code = f"import {PACKAGE_NAME}"
-{%- endif %}
+        import_code = (
+            f"import {PACKAGE_NAME}, {PACKAGE_NAME}._native" if ADD_RUST_EXTENSION else f"import {PACKAGE_NAME}"
+        )
         _ = _run(python_exe, "-I", "-c", import_code, cwd=working_root)
 
 
@@ -198,17 +195,13 @@ def build_sdist(out_dir: Path, *, smoke_python: str | None = None) -> Path:
     if smoke_python is not None and not smoke_python.strip():
         raise ArtifactError("--smoke-python must not be empty.")
     output_dir = _prepare_output_dir(out_dir)
-{%- if cookiecutter.add_rust_extension %}
-    _ = _run(_tool("maturin"), "sdist", "--out", output_dir)
-{%- else %}
-    _ = _run("uv", "build", "--sdist", "--out-dir", output_dir)
-{%- endif %}
+    if ADD_RUST_EXTENSION:
+        _ = _run(_tool("maturin"), "sdist", "--out", output_dir)
+    else:
+        _ = _run("uv", "build", "--sdist", "--out-dir", output_dir)
     sdist = _single_distribution(output_dir, suffix=".tar.gz")
     smoke_test_artifact(sdist, smoke_python or MIN_PYTHON)
     return sdist
-
-
-{%- if cookiecutter.add_rust_extension %}
 
 
 def _validate_maturin_wheel_tags(wheel: Path, *, uses_manylinux: bool) -> None:
@@ -219,35 +212,60 @@ def _validate_maturin_wheel_tags(wheel: Path, *, uses_manylinux: bool) -> None:
         raise ArtifactError(f"Built abi3 wheel {wheel.name!r} has unexpected ABI tag {abi_tag!r}.")
     if uses_manylinux and "manylinux" not in platform_tag:
         raise ArtifactError(f"Built Linux wheel {wheel.name!r} is missing a manylinux tag ({platform_tag!r}).")
-{%- endif %}
 
 
-def build_wheel(
-    out_dir: Path,
+def _find_python(python_request: str) -> str:
+    """Locate one Python interpreter path via uv."""
+    python_exe = _run("uv", "python", "find", python_request, capture=True).strip()
+    if not python_exe:
+        raise ArtifactError(f"Could not locate Python {python_request!r} via uv.")
+    return python_exe
+
+
+def _validate_wheel_options(
     *,
-    python_request: str | None = None,
-{%- if cookiecutter.add_rust_extension %}
-    target: str | None = None,
-{%- endif %}
-    smoke_pythons: Sequence[str] = (),
-) -> Path:
-    """Build and consumer-smoke-test one Python wheel."""
+    python_request: str | None,
+    target: str | None,
+    smoke_pythons: Sequence[str],
+) -> None:
+    """Validate common wheel-building options up front."""
     if python_request is not None and not python_request.strip():
         raise ArtifactError("--python must not be empty.")
     if any(not item.strip() for item in smoke_pythons):
         raise ArtifactError("--smoke-python values must not be empty.")
-{%- if cookiecutter.add_rust_extension %}
-    if target is not None and not target.strip():
-        raise ArtifactError("--target must not be empty.")
-{%- endif %}
-    output_dir = _prepare_output_dir(out_dir)
+    if target is not None:
+        if not ADD_RUST_EXTENSION:
+            raise ArtifactError("--target is only supported for Rust extension projects.")
+        if not target.strip():
+            raise ArtifactError("--target must not be empty.")
 
-{%- if cookiecutter.add_rust_extension %}
+
+def _build_pure_python_wheel(
+    output_dir: Path,
+    *,
+    python_request: str | None,
+    smoke_pythons: Sequence[str],
+) -> tuple[Path, tuple[str, ...]]:
+    """Build one pure-Python wheel via uv and return it with its smoke-test Python targets."""
+    build_python = python_request or MAX_PYTHON
+    python_exe = _find_python(build_python)
+    _ = _run("uv", "build", "--wheel", "--out-dir", output_dir, "--python", python_exe)
+    wheel = _single_distribution(output_dir, suffix=".whl")
+    targets = tuple(smoke_pythons) if smoke_pythons else (build_python,)
+    return wheel, targets
+
+
+def _build_maturin_wheel(
+    output_dir: Path,
+    *,
+    python_request: str | None,
+    target: str | None,
+    smoke_pythons: Sequence[str],
+) -> tuple[Path, tuple[str, ...]]:
+    """Build one Maturin wheel, verify abi3/manylinux tags, and return its smoke-test targets."""
     default_python = MIN_PYTHON if RUST_PYTHON_ABI == "abi3" else MAX_PYTHON
     build_python = python_request or default_python
-    python_exe = _run("uv", "python", "find", build_python, capture=True).strip()
-    if not python_exe:
-        raise ArtifactError(f"Could not locate Python {build_python!r} via uv.")
+    python_exe = _find_python(build_python)
     uses_manylinux = (target is not None and "unknown-linux-gnu" in target) or (
         target is None and sys.platform == "linux"
     )
@@ -266,15 +284,27 @@ def build_wheel(
         targets = (MIN_PYTHON, MAX_PYTHON)
     else:
         targets = (build_python,)
-{%- else %}
-    build_python = python_request or MAX_PYTHON
-    python_exe = _run("uv", "python", "find", build_python, capture=True).strip()
-    if not python_exe:
-        raise ArtifactError(f"Could not locate Python {build_python!r} via uv.")
-    _ = _run("uv", "build", "--wheel", "--out-dir", output_dir, "--python", python_exe)
-    wheel = _single_distribution(output_dir, suffix=".whl")
-    targets = tuple(smoke_pythons) if smoke_pythons else (build_python,)
-{%- endif %}
+    return wheel, targets
+
+
+def build_wheel(
+    out_dir: Path,
+    *,
+    python_request: str | None = None,
+    target: str | None = None,
+    smoke_pythons: Sequence[str] = (),
+) -> Path:
+    """Build and consumer-smoke-test one Python wheel."""
+    _validate_wheel_options(python_request=python_request, target=target, smoke_pythons=smoke_pythons)
+    output_dir = _prepare_output_dir(out_dir)
+    if ADD_RUST_EXTENSION:
+        wheel, targets = _build_maturin_wheel(
+            output_dir, python_request=python_request, target=target, smoke_pythons=smoke_pythons
+        )
+    else:
+        wheel, targets = _build_pure_python_wheel(
+            output_dir, python_request=python_request, smoke_pythons=smoke_pythons
+        )
     for smoke_python in targets:
         smoke_test_artifact(wheel, smoke_python)
     return wheel
@@ -285,30 +315,17 @@ def build_python(
     wheel_out_dir: Path,
     *,
     python_request: str | None = None,
-{%- if cookiecutter.add_rust_extension %}
     target: str | None = None,
-{%- endif %}
     smoke_pythons: Sequence[str] = (),
 ) -> tuple[Path, Path]:
     """Validate both output directories up front, then build and smoke-test sdist and wheel."""
-    if python_request is not None and not python_request.strip():
-        raise ArtifactError("--python must not be empty.")
-    if any(not item.strip() for item in smoke_pythons):
-        raise ArtifactError("--smoke-python values must not be empty.")
-{%- if cookiecutter.add_rust_extension %}
-    if target is not None and not target.strip():
-        raise ArtifactError("--target must not be empty.")
-{%- endif %}
+    _validate_wheel_options(python_request=python_request, target=target, smoke_pythons=smoke_pythons)
     resolved_sdist = _ensure_empty_output_dir(sdist_out_dir)
     resolved_wheel = _ensure_empty_output_dir(wheel_out_dir)
     if resolved_sdist == resolved_wheel:
         raise ArtifactError("Source distribution and wheel output directories must be distinct.")
     sdist = build_sdist(resolved_sdist)
-{%- if cookiecutter.add_rust_extension %}
     wheel = build_wheel(resolved_wheel, python_request=python_request, target=target, smoke_pythons=smoke_pythons)
-{%- else %}
-    wheel = build_wheel(resolved_wheel, python_request=python_request, smoke_pythons=smoke_pythons)
-{%- endif %}
     return sdist, wheel
 
 
@@ -500,18 +517,16 @@ def _build_parser() -> argparse.ArgumentParser:
     wheel_cmd = subparsers.add_parser("build-wheel", help="Build and smoke-test one wheel.")
     _ = wheel_cmd.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist" / "wheels")
     _ = wheel_cmd.add_argument("--python", dest="python_request", default=None)
-{%- if cookiecutter.add_rust_extension %}
-    _ = wheel_cmd.add_argument("--target", default=None)
-{%- endif %}
+    if ADD_RUST_EXTENSION:
+        _ = wheel_cmd.add_argument("--target", default=None)
     _ = wheel_cmd.add_argument("--smoke-python", action="append", default=[])
 
     both_cmd = subparsers.add_parser("build-python", help="Build and smoke-test sdist and local wheel.")
     _ = both_cmd.add_argument("--sdist-out-dir", type=Path, default=REPO_ROOT / "dist" / "sdist")
     _ = both_cmd.add_argument("--wheel-out-dir", type=Path, default=REPO_ROOT / "dist" / "wheels")
     _ = both_cmd.add_argument("--python", dest="python_request", default=None)
-{%- if cookiecutter.add_rust_extension %}
-    _ = both_cmd.add_argument("--target", default=None)
-{%- endif %}
+    if ADD_RUST_EXTENSION:
+        _ = both_cmd.add_argument("--target", default=None)
     _ = both_cmd.add_argument(
         "--smoke-python",
         action="append",
@@ -575,9 +590,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         _ = build_wheel(
             _path(args, "out_dir"),
             python_request=_opt_str(args, "python_request"),
-{%- if cookiecutter.add_rust_extension %}
             target=_opt_str(args, "target"),
-{%- endif %}
             smoke_pythons=_str_list(args, "smoke_python"),
         )
     elif command == "build-python":
@@ -585,9 +598,7 @@ def _dispatch(args: argparse.Namespace) -> None:
             _path(args, "sdist_out_dir"),
             _path(args, "wheel_out_dir"),
             python_request=_opt_str(args, "python_request"),
-{%- if cookiecutter.add_rust_extension %}
             target=_opt_str(args, "target"),
-{%- endif %}
             smoke_pythons=_str_list(args, "smoke_python"),
         )
     elif command == "bundle":

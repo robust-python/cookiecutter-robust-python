@@ -1,28 +1,22 @@
 """Release version preparation, metadata validation, changelog notes, and Git tagging."""
 
 import argparse
-{%- if cookiecutter.add_rust_extension %}
 import json
-{%- endif %}
 import os
 import re
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-{%- if cookiecutter.add_rust_extension %}
 from typing import cast
-{%- endif %}
 
 
 REPO_ROOT: Path = Path(__file__).resolve().parent.parent
 CHANGELOG: Path = REPO_ROOT / "CHANGELOG.md"
-{%- if cookiecutter.add_rust_extension %}
+ADD_RUST_EXTENSION: bool = {{"True" if cookiecutter.add_rust_extension else "False"}}
+PUBLISH_RUST_PACKAGE: bool = {{"True" if cookiecutter.publish_rust_package else "False"}}
 RUST_WORKSPACE_MANIFEST: Path = REPO_ROOT / "rust" / "Cargo.toml"
-{%- if cookiecutter.publish_rust_package %}
 RUST_CORE_MANIFEST: Path = REPO_ROOT / "rust" / "core" / "Cargo.toml"
-{%- endif %}
-{%- endif %}
 
 SEMVER_PATTERN: re.Pattern[str] = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?$")
 INCREMENT_KEYWORDS: frozenset[str] = frozenset({"MAJOR", "MINOR", "PATCH"})
@@ -30,17 +24,11 @@ MAIN_BRANCH: str = "main"
 DEVELOP_BRANCH: str = "develop"
 RELEASE_BRANCH_PREFIX: str = "release/"
 HOTFIX_BRANCH_PREFIX: str = "hotfix/"
-{%- if cookiecutter.add_rust_extension %}
 RELEASE_OWNED_FILES: tuple[str, ...] = (
-    "pyproject.toml",
-    "uv.lock",
-    "CHANGELOG.md",
-    "rust/Cargo.toml",
-    "rust/Cargo.lock",
+    ("pyproject.toml", "uv.lock", "CHANGELOG.md", "rust/Cargo.toml", "rust/Cargo.lock")
+    if ADD_RUST_EXTENSION
+    else ("pyproject.toml", "uv.lock", "CHANGELOG.md")
 )
-{%- else %}
-RELEASE_OWNED_FILES: tuple[str, ...] = ("pyproject.toml", "uv.lock", "CHANGELOG.md")
-{%- endif %}
 _GIT_NOT_ANCESTOR_EXIT_CODE = 1
 
 
@@ -228,7 +216,6 @@ def extract_changelog_section(changelog: Path, version: str) -> str:
     start = matching[0]
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     return "\n".join(lines[start:end]).strip()
-{%- if cookiecutter.add_rust_extension %}
 
 
 def validate_cargo_workspace_versions(metadata_text: str, expected_version: str) -> None:
@@ -265,7 +252,6 @@ def _verify_cargo_workspace(expected_version: str) -> None:
         RUST_WORKSPACE_MANIFEST,
     )
     validate_cargo_workspace_versions(metadata_text, expected_version)
-{%- endif %}
 
 
 def _parse_prepare_request(requested: str | None, *, prerelease: str | None) -> tuple[str | None, list[str]]:
@@ -380,10 +366,9 @@ def prepare_release(requested: str | None = None, *, prerelease: str | None = No
         "--check-consistency",
         "--yes",
     )
-{%- if cookiecutter.add_rust_extension %}
-    _ = _run("cargo", "update", "--workspace", "--manifest-path", RUST_WORKSPACE_MANIFEST)
-    _verify_cargo_workspace(version)
-{%- endif %}
+    if ADD_RUST_EXTENSION:
+        _ = _run("cargo", "update", "--workspace", "--manifest-path", RUST_WORKSPACE_MANIFEST)
+        _verify_cargo_workspace(version)
     _ = extract_changelog_section(CHANGELOG, version)
     _ = _run("git", "add", "--", *RELEASE_OWNED_FILES)
     _ = _run("git", "commit", "-m", f"chore(release): v{version}")
@@ -420,9 +405,8 @@ def check_release(
     version = _validate_semver(_cz_version(), label="Commitizen version")
     _ = extract_changelog_section(CHANGELOG, version)
     _ = _run("uv", "lock", "--check")
-{%- if cookiecutter.add_rust_extension %}
-    _verify_cargo_workspace(version)
-{%- endif %}
+    if ADD_RUST_EXTENSION:
+        _verify_cargo_workspace(version)
     if tag is not None:
         normalized_main_ref = main_ref.strip()
         if not normalized_main_ref:
@@ -464,11 +448,12 @@ def create_release_tag(requested_version: str | None = None) -> str:
         raise ReleaseError(f"Release tag {tag!r} already exists.")
     _ = _run("git", "tag", "--annotate", tag, "--message", f"Release {tag}")
     return tag
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
 
 
 def publish_rust() -> None:
     """Publish the reusable Rust core crate from a validated stable annotated tag."""
+    if not (ADD_RUST_EXTENSION and PUBLISH_RUST_PACKAGE):
+        raise ReleaseError("Rust crate publication is disabled for this project.")
     raw_tags = _run("git", "tag", "--points-at", "HEAD", capture=True)
     release_tags = [
         line.strip()
@@ -489,7 +474,6 @@ def publish_rust() -> None:
         raise ReleaseError(f"Tag {tag!r} does not match Commitizen project version {project_version!r}.")
     _verify_cargo_workspace(project_version)
     _ = _run("cargo", "publish", "--locked", "--manifest-path", RUST_CORE_MANIFEST)
-{%- endif %}
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -512,10 +496,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     tag_cmd = subparsers.add_parser("tag", help="Create a local annotated Git tag for the release.")
     _ = tag_cmd.add_argument("requested_version", nargs="?", default=None)
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
 
-    _ = subparsers.add_parser("publish-rust", help="Publish the Rust core crate from a stable tag.")
-{%- endif %}
+    if ADD_RUST_EXTENSION and PUBLISH_RUST_PACKAGE:
+        _ = subparsers.add_parser("publish-rust", help="Publish the Rust core crate from a stable tag.")
     return parser
 
 
@@ -549,10 +532,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             _ = write_release_notes(_opt_str(args, "requested_version"), _opt_path(args, "output_path"))
         elif command == "tag":
             print(create_release_tag(_opt_str(args, "requested_version")))
-{%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
         elif command == "publish-rust":
             publish_rust()
-{%- endif %}
     except ReleaseError as error:
         print(error, file=sys.stderr)
         return 2

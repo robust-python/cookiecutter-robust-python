@@ -50,11 +50,12 @@ Chosen option: **Automate tag publication on all three providers with free-tier 
 
 3. **Release matrix timing, `hotfix/*`, `-rc` tags, release notes, and `release-bundle`.**
    - Full Python wheel build and isolated smoke-test matrices run on `release/*` and `hotfix/*` reviews, `v*` tags, and manual dispatch; ordinary PRs keep full multi-version Python tests, typechecks, and active Rust core builds.
-   - `release-prepare` resolves the next version once via `scripts.release_tools prepare`, updates Commitizen-managed version files (including `rust/Cargo.toml:version` on Maturin projects via `.cz.toml`), `uv.lock`, and `CHANGELOG.md`, and on Maturin projects verifies/synchronizes `rust/Cargo.toml` and refreshes `rust/Cargo.lock` (`release-prepare-python` and `release-prepare-rust` remain available individually).
+   - `release-prepare` resolves the next version once via `scripts/release.py prepare`, updates Commitizen-managed version files (including `rust/Cargo.toml:version` on Maturin projects via `.cz.toml`), `uv.lock`, and `CHANGELOG.md`, and on Maturin projects runs `cargo update --workspace` and verifies `cargo metadata --locked`.
+   - `release-check` validates Commitizen metadata, `CHANGELOG.md`, and lockfiles, and accepts `--tag <tag>` to also validate annotated tag format, SHA, and `origin/main` ancestry in one session.
    - `release-notes` extracts the single validated Commitizen-generated `## v<version> (` section from committed `CHANGELOG.md` (amending ADR 0003's `cz changelog` invocation). This works identically on untagged `release/*` / `hotfix/*` PR reviews (where `cz changelog --incremental` fails with `NoRevisionError`) and tagged releases, while preserving reviewed edits made to `CHANGELOG.md`.
    - `release-bundle` validates the exact expected active wheel cases plus the sdist, verifies project name and PEP 440 version agreement, runs `twine check --strict`, copies unchanged files into `release-bundle/python/`, and records SHA-256 digests in `release-bundle/SHA256SUMS`.
    - `vX.Y.Z-rc.N` tags run the full build, smoke-test, and bundle flow and create a GitHub `--prerelease` / GitLab Release (or retain Bitbucket tag artifacts) while skipping PyPI and crates.io uploads.
-   - Pure-Python projects remove `scripts/release_tools/rust.py` at generation time (amending ADR 0003's dormant-file retention).
+   - Release helpers are implemented as compact stdlib-only scripts (`scripts/release.py`, `scripts/release-artifacts.py`, and `scripts/check-rust-semver.py` when publishing a public Rust crate) rather than a third-party Typer package (amending ADR 0003's `scripts/release_tools` package and `pyrightconfig.json` scope).
 
 4. **Combined coverage and lockfile policy.**
    - `test-python` collects per-case `coverage.data` with `--cov-fail-under=0`; a dependent `coverage` job combines all matrix data files and enforces `.coveragerc`'s threshold on the combined result.

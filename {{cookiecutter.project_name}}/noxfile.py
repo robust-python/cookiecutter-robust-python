@@ -4,6 +4,9 @@ import argparse
 import os
 import shlex
 import shutil
+{%- if (not cookiecutter.add_rust_extension) or cookiecutter.publish_rust_package %}
+import sys
+{%- endif %}
 import tempfile
 from pathlib import Path
 from textwrap import dedent
@@ -97,11 +100,11 @@ def _parse_optional_path(session: Session, option: str) -> tuple[Path | None, li
     return parsed_value if isinstance(parsed_value, Path) else None, remaining
 
 
-def _run_release_tool(session: Session, command: str) -> None:
-    """Sync locked dev tools into the session venv and delegate to scripts.release_tools."""
+def _run_release_script(session: Session, script: str, command: str) -> None:
+    """Sync locked dev tools into the session venv and invoke one release script command."""
     _sync_session(session, group="dev", install_project=False)
     session.log(f"Running release command '{command}' with py{session.python}...")
-    session.run("python", "-m", "scripts.release_tools", command, *session.posargs)
+    session.run("python", SCRIPTS_FOLDER / script, command, *session.posargs)
 {%- if cookiecutter.add_rust_extension %}
 
 
@@ -520,10 +523,11 @@ def build_rust(session: Session) -> None:
     )
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="package-rust", tags=[RELEASE])
+@nox.session(python=False, name="package-rust", tags=[RELEASE])
 def package_rust(session: Session) -> None:
     """Package and verify the reusable Rust core crate archive."""
-    _run_release_tool(session, "package-rust")
+    session.log("Packaging reusable Rust core crate...")
+    session.run("cargo", "package", "--locked", "--manifest-path", RUST_CORE_MANIFEST, *session.posargs, external=True)
 {%- endif %}
 
 
@@ -538,101 +542,96 @@ def release_preview(session: Session) -> None:
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="release-prepare", tags=[RELEASE])
 def release_prepare(session: Session) -> None:
     """Resolve the next release version and synchronize project metadata and lockfiles."""
-    _run_release_tool(session, "prepare")
-
-
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-prepare-python", tags=[RELEASE])
-def release_prepare_python(session: Session) -> None:
-    """Update Python version metadata, uv.lock, and CHANGELOG.md for one explicit version."""
-    _run_release_tool(session, "prepare-python")
-{%- if cookiecutter.add_rust_extension %}
-
-
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-prepare-rust", tags=[RELEASE])
-def release_prepare_rust(session: Session) -> None:
-    """Synchronize rust/Cargo.toml workspace version and refresh rust/Cargo.lock."""
-    _run_release_tool(session, "prepare-rust")
-{%- endif %}
+    _run_release_script(session, "release.py", "prepare")
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="release-check", tags=[RELEASE])
 def release_check(session: Session) -> None:
-    """Validate Commitizen version, changelog, locks, and optional checkout SHA."""
-    _run_release_tool(session, "check")
-
-
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-check-tag", tags=[RELEASE])
-def release_check_tag(session: Session) -> None:
-    """Validate an annotated release tag against Commitizen and origin/main."""
-    _run_release_tool(session, "check-tag")
+    """Validate Commitizen version, changelog, locks, and optional checkout SHA or annotated tag."""
+    _run_release_script(session, "release.py", "check")
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="release-tag", tags=[RELEASE])
 def release_tag(session: Session) -> None:
     """Create a local annotated Git tag for the prepared release version."""
-    _run_release_tool(session, "tag")
+    _run_release_script(session, "release.py", "tag")
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="release-notes", tags=[RELEASE])
 def release_notes(session: Session) -> None:
     """Write Commitizen release notes for a prepared or tagged version."""
-    _run_release_tool(session, "notes")
+    _run_release_script(session, "release.py", "notes")
+{%- if cookiecutter.add_rust_extension %}
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="build-python", tags=[BUILD])
 def build_python(session: Session) -> None:
     """Build and consumer-test the Python source distribution and local wheel."""
-    _run_release_tool(session, "build-python")
+    _run_release_script(session, "release-artifacts.py", "build-python")
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="build-python-sdist", tags=[RELEASE])
 def build_python_sdist(session: Session) -> None:
     """Build and consumer-test the Python source distribution."""
-    _run_release_tool(session, "build-sdist")
+    _run_release_script(session, "release-artifacts.py", "build-sdist")
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="build-python-wheel", tags=[RELEASE])
 def build_python_wheel(session: Session) -> None:
     """Build and consumer-test one Python wheel."""
-    _run_release_tool(session, "build-wheel")
+    _run_release_script(session, "release-artifacts.py", "build-wheel")
+{%- else %}
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="check-python-artifact", tags=[RELEASE])
-def check_python_artifact(session: Session) -> None:
-    """Validate and smoke-test one Python wheel or source distribution."""
-    _run_release_tool(session, "check-artifact")
+@nox.session(python=False, name="build-python", tags=[BUILD])
+def build_python(session: Session) -> None:
+    """Build and consumer-test the Python source distribution and local wheel."""
+    session.log("Building and smoke-testing Python sdist and wheel...")
+    session.run(
+        sys.executable, SCRIPTS_FOLDER / "release-artifacts.py", "build-python", *session.posargs, external=True
+    )
+
+
+@nox.session(python=False, name="build-python-sdist", tags=[RELEASE])
+def build_python_sdist(session: Session) -> None:
+    """Build and consumer-test the Python source distribution."""
+    session.log("Building and smoke-testing Python source distribution...")
+    session.run(sys.executable, SCRIPTS_FOLDER / "release-artifacts.py", "build-sdist", *session.posargs, external=True)
+
+
+@nox.session(python=False, name="build-python-wheel", tags=[RELEASE])
+def build_python_wheel(session: Session) -> None:
+    """Build and consumer-test one Python wheel."""
+    session.log("Building and smoke-testing Python wheel...")
+    session.run(sys.executable, SCRIPTS_FOLDER / "release-artifacts.py", "build-wheel", *session.posargs, external=True)
+{%- endif %}
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="release-bundle", tags=[RELEASE])
 def release_bundle(session: Session) -> None:
     """Verify release completeness and assemble release-bundle/python and SHA256SUMS."""
-    _run_release_tool(session, "bundle")
+    _run_release_script(session, "release-artifacts.py", "bundle")
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="publish-python", tags=[RELEASE])
 def publish_python(session: Session) -> None:
     """Validate and upload explicit Python distributions via uv publish."""
-    _run_release_tool(session, "publish-python")
+    _run_release_script(session, "release-artifacts.py", "publish-python")
 {%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}
 
 
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="check-rust-semver", tags=[RELEASE])
+@nox.session(python=False, name="check-rust-semver", tags=[RELEASE])
 def check_rust_semver(session: Session) -> None:
     """Compare the public Rust core API against its latest stable crates.io release."""
-    _run_release_tool(session, "check-rust-semver")
+    session.log("Checking public Rust core API compatibility...")
+    session.run(sys.executable, SCRIPTS_FOLDER / "check-rust-semver.py", *session.posargs, external=True)
 
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="publish-rust", tags=[RELEASE])
 def publish_rust(session: Session) -> None:
     """Publish the reusable Rust core crate to crates.io from a stable tag."""
-    _run_release_tool(session, "publish-rust")
+    _run_release_script(session, "release.py", "publish-rust")
 {%- endif %}
-
-
-@nox.session(python=DEFAULT_PYTHON_VERSION, name="release-publish", tags=[RELEASE])
-def release_publish(session: Session) -> None:
-    """Publish verified production artifacts to all configured registries."""
-    _run_release_tool(session, "release-publish")
 
 
 def activate_virtualenv_in_precommit_hooks(session: Session) -> None:

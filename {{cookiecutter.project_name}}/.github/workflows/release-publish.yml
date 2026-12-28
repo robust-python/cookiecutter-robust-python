@@ -39,14 +39,11 @@ jobs:
         with:
           python-version: "{{ cookiecutter.max_python_version }}"
 
-      - name: Validate release metadata and locks
-        run: uv run --locked --only-group automation nox -s release-check -- --expected-sha "{{ "${{ github.sha }}" }}"
-
       - name: Fetch main release ancestry
         run: git fetch origin main:refs/remotes/origin/main --tags
 
-      - name: Validate the annotated tag
-        run: uv run --locked --only-group automation nox -s release-check-tag -- "{{ "${{ github.ref_name }}" }}" --expected-sha "{{ "${{ github.sha }}" }}"
+      - name: Validate release metadata, locks, and annotated tag
+        run: uv run --locked --only-group automation nox -s release-check -- --tag "{{ "${{ github.ref_name }}" }}" --expected-sha "{{ "${{ github.sha }}" }}"
 
   build:
     name: Build and Bundle Release Artifacts

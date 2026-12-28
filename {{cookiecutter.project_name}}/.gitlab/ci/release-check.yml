@@ -30,8 +30,7 @@ release-check-tag:
     GIT_DEPTH: "0"
   script:
     - git fetch origin main:refs/remotes/origin/main --tags
-    - uv run --locked --only-group automation nox -s release-check -- --expected-sha "$CI_COMMIT_SHA"
-    - uv run --locked --only-group automation nox -s release-check-tag -- "$CI_COMMIT_TAG" --expected-sha "$CI_COMMIT_SHA"
+    - uv run --locked --only-group automation nox -s release-check -- --tag "$CI_COMMIT_TAG" --expected-sha "$CI_COMMIT_SHA"
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v/
 {%- if cookiecutter.add_rust_extension and cookiecutter.publish_rust_package %}

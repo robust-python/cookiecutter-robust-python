@@ -373,8 +373,7 @@ definitions:
           - uv python install "{{ cookiecutter.max_python_version }}"
 {%- endif %}
           - git fetch origin main:refs/remotes/origin/main --tags
-          - uv run --locked --only-group automation nox -s release-check -- --expected-sha "$BITBUCKET_COMMIT"
-          - uv run --locked --only-group automation nox -s release-check-tag -- "$BITBUCKET_TAG" --expected-sha "$BITBUCKET_COMMIT"
+          - uv run --locked --only-group automation nox -s release-check -- --tag "$BITBUCKET_TAG" --expected-sha "$BITBUCKET_COMMIT"
 
     - step: &release-notes
         name: Render Release Notes

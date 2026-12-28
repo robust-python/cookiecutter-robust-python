@@ -81,11 +81,15 @@ def test_gitlab_uses_modular_includes_and_automates_tag_publication_without_bypa
     root = _provider_pipeline(robust_demo, "gitlab")
     includes = [entry["local"] for entry in root["include"]]
     publish = _gitlab_include(robust_demo, "release-publish.yml")
+    check = _gitlab_include(robust_demo, "release-check.yml")
     publish_text = (robust_demo / ".gitlab/ci/release-publish.yml").read_text(encoding="utf-8")
 
     assert ".gitlab/ci/release-publish.yml" in includes
     assert (".gitlab/ci/build-rust.yml" in includes) is robust_demo__add_rust_extension
     assert "GITLAB_RELEASE_ENABLED" not in publish_text
+    tag_check_commands = "\n".join(check["release-check-tag"]["script"])
+    assert "nox -s release-check -- --tag" in tag_check_commands
+    assert "--expected-sha" in tag_check_commands
     assert (
         publish["publish-python"]["id_tokens"],
         "--trusted-publishing automatic" in publish["publish-python"]["script"][0],
@@ -160,7 +164,7 @@ def test_bitbucket_automates_stable_tags_skips_rc_publication_and_covers_hotfix(
     assert all(count >= 2 for count in parallel_counts)
     assert list(tags) == ["v*-rc*", "v*"]
     assert (
-        "release-check-tag" in rc_serialized,
+        "release-check -- --tag" in rc_serialized,
         "release-bundle" in rc_serialized,
         "publish-python" in rc_serialized,
         "publish-rust" in rc_serialized,
@@ -171,7 +175,7 @@ def test_bitbucket_automates_stable_tags_skips_rc_publication_and_covers_hotfix(
         False,
     )
     assert (
-        "release-check-tag" in stable_serialized,
+        "release-check -- --tag" in stable_serialized,
         "release-bundle" in stable_serialized,
         "publish-python" in stable_serialized,
         "publish-rust" in stable_serialized,

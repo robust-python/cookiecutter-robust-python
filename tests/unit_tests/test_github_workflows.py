@@ -189,12 +189,17 @@ def test_release_publish_has_no_pat_or_app_credentials_and_fetches_main_ancestry
     workflow_text = json.dumps(workflow).upper()
     validate = workflow["jobs"]["release-check-tag"]
     fetch = next(step for step in validate["steps"] if step["name"] == "Fetch main release ancestry")
+    check_step = next(
+        step for step in validate["steps"] if step["name"] == "Validate release metadata, locks, and annotated tag"
+    )
 
     assert all(marker not in workflow_text for marker in ("PERSONAL_ACCESS_TOKEN", "APP_PRIVATE_KEY", "APP_ID"))
     assert (validate["steps"][0]["with"]["fetch-depth"], fetch["run"]) == (
         0,
         "git fetch origin main:refs/remotes/origin/main --tags",
     )
+    assert "nox -s release-check -- --tag" in check_step["run"]
+    assert "--expected-sha" in check_step["run"]
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

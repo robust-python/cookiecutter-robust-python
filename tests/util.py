@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -77,3 +78,35 @@ def normalize_ci_session_name(raw_name: str) -> str:
         if raw_name.startswith(prefix):
             return prefix.removesuffix("-")
     return raw_name
+
+
+def run_git(repo: Path, *args: str) -> str:
+    """Run git in one temporary test repository with deterministic author metadata."""
+    env = os.environ.copy()
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "Test Author",
+            "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_NAME": "Test Author",
+            "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        }
+    )
+    completed = subprocess.run(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return completed.stdout.strip()
+
+
+def init_git_repo(repo: Path) -> str:
+    """Initialize a test Git repository on main with one commit and return HEAD SHA."""
+    _ = run_git(repo, "init", "--initial-branch", "main")
+    _ = (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+    _ = run_git(repo, "add", "README.md")
+    _ = run_git(repo, "commit", "-m", "feat: initial")
+    return run_git(repo, "rev-parse", "HEAD")

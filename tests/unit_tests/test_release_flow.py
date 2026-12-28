@@ -16,20 +16,19 @@ from tests.util import load_toml
 from tests.util import loaded_rendered_noxfile
 
 
-_PORTABLE_RELEASE_DELEGATIONS = (
-    ("release_prepare", "prepare"),
-    ("release_prepare_python", "prepare-python"),
-    ("release_check", "check"),
-    ("release_check_tag", "check-tag"),
-    ("release_tag", "tag"),
-    ("release_notes", "notes"),
+_ISOLATED_RELEASE_SCRIPT_SESSIONS = (
+    ("release_prepare", "release.py", "prepare"),
+    ("release_check", "release.py", "check"),
+    ("release_tag", "release.py", "tag"),
+    ("release_notes", "release.py", "notes"),
+    ("release_bundle", "release-artifacts.py", "bundle"),
+    ("publish_python", "release-artifacts.py", "publish-python"),
+)
+
+_BUILD_PYTHON_SESSIONS = (
     ("build_python", "build-python"),
     ("build_python_sdist", "build-sdist"),
     ("build_python_wheel", "build-wheel"),
-    ("check_python_artifact", "check-artifact"),
-    ("release_bundle", "bundle"),
-    ("publish_python", "publish-python"),
-    ("release_publish", "release-publish"),
 )
 
 _UVX_NO_PYTHON_SESSIONS = (
@@ -109,11 +108,13 @@ def _list_nox_sessions(noxfile: Path, *extra_args: str) -> list[dict[str, object
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
-@pytest.mark.parametrize(("function_name", "cli_command"), _PORTABLE_RELEASE_DELEGATIONS)
+@pytest.mark.parametrize(("function_name", "script_name", "subcommand"), _ISOLATED_RELEASE_SCRIPT_SESSIONS)
 def test_release_session_runs_in_isolated_dev_venv_without_uv_run(
+    robust_demo: Path,
     rendered_release_noxfile: ModuleType,
     function_name: str,
-    cli_command: str,
+    script_name: str,
+    subcommand: str,
 ) -> None:
     session = _RecordingNoxSession(["--example", "value"])
     func = _session_function(rendered_release_noxfile, function_name)
@@ -129,10 +130,38 @@ def test_release_session_runs_in_isolated_dev_venv_without_uv_run(
     ]
     assert session.calls == [
         (
-            ("python", "-m", "scripts.release_tools", cli_command, "--example", "value"),
+            ("python", robust_demo.resolve() / "scripts" / script_name, subcommand, "--example", "value"),
             {},
         )
     ]
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
+@pytest.mark.parametrize(("function_name", "subcommand"), _BUILD_PYTHON_SESSIONS)
+def test_build_python_sessions_skip_venv_for_pure_python_and_sync_dev_for_maturin(
+    robust_demo: Path,
+    rendered_release_noxfile: ModuleType,
+    robust_demo__add_rust_extension: bool,
+    function_name: str,
+    subcommand: str,
+) -> None:
+    session = _RecordingNoxSession(["--out-dir", "dist/out"])
+    func = _session_function(rendered_release_noxfile, function_name)
+
+    func(session)
+
+    expected_script = robust_demo.resolve() / "scripts" / "release-artifacts.py"
+    if robust_demo__add_rust_extension:
+        assert getattr(func, "python", None) == vars(rendered_release_noxfile)["DEFAULT_PYTHON_VERSION"]
+        assert len(session.install_calls) == 1
+        assert session.calls == [(("python", expected_script, subcommand, "--out-dir", "dist/out"), {})]
+    else:
+        assert getattr(func, "python", None) is False
+        assert session.install_calls == []
+        assert session.calls == [
+            ((sys.executable, expected_script, subcommand, "--out-dir", "dist/out"), {"external": True})
+        ]
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -158,26 +187,33 @@ def test_standalone_tool_sessions_use_python_false_and_uvx(
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
 @pytest.mark.parametrize(
-    ("function_name", "cli_command"),
+    ("session_name", "expected_python_is_false", "expected_command_head"),
     [
-        ("release_prepare_rust", "prepare-rust"),
-        ("package_rust", "package-rust"),
-        ("check_rust_semver", "check-rust-semver"),
-        ("publish_rust", "publish-rust"),
+        ("package_rust", True, ("cargo", "package", "--locked", "--manifest-path")),
+        ("check_rust_semver", True, (sys.executable,)),
+        ("publish_rust", False, ("python",)),
     ],
+    ids=["package-rust", "check-rust-semver", "publish-rust"],
 )
-def test_rust_release_session_delegates_inside_isolated_dev_venv(
+def test_rust_release_session_uses_expected_isolation_and_command(
     rendered_release_noxfile: ModuleType,
-    function_name: str,
-    cli_command: str,
+    session_name: str,
+    expected_python_is_false: bool,
+    expected_command_head: tuple[str, ...],
 ) -> None:
     session = _RecordingNoxSession([])
-    func = _session_function(rendered_release_noxfile, function_name)
+    func = _session_function(rendered_release_noxfile, session_name)
 
     func(session)
 
-    assert getattr(func, "python", None) == vars(rendered_release_noxfile)["DEFAULT_PYTHON_VERSION"]
-    assert session.calls == [(("python", "-m", "scripts.release_tools", cli_command), {})]
+    if expected_python_is_false:
+        assert getattr(func, "python", None) is False
+        assert session.install_calls == []
+        assert session.calls[0][1].get("external") is True
+    else:
+        assert getattr(func, "python", None) == vars(rendered_release_noxfile)["DEFAULT_PYTHON_VERSION"]
+        assert len(session.install_calls) == 1
+    assert session.calls[0][0][: len(expected_command_head)] == expected_command_head
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -189,6 +225,25 @@ def test_public_rust_release_session_is_absent_when_core_is_private(
     session_name: str,
 ) -> None:
     assert not hasattr(rendered_release_noxfile, session_name)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
+@pytest.mark.parametrize(
+    "removed_session",
+    [
+        "release_prepare_python",
+        "release_prepare_rust",
+        "release_check_tag",
+        "check_python_artifact",
+        "release_publish",
+    ],
+)
+def test_retired_redundant_release_sessions_are_absent(
+    rendered_release_noxfile: ModuleType,
+    removed_session: str,
+) -> None:
+    assert not hasattr(rendered_release_noxfile, removed_session)
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -267,6 +322,28 @@ def test_noxfile_tag_selection_and_default_sessions(
         expected_quality |= {"lint-rust", "typecheck-rust"}
     assert quality_names == expected_quality
 
+    build_names = {str(entry["name"]) for entry in _list_nox_sessions(noxfile, "-t", "build")}
+    expected_build = {"build-docs", "build-container", "build-python"}
+    if robust_demo__add_rust_extension:
+        expected_build.add("build-rust")
+    assert build_names == expected_build
+
+    release_names = {str(entry["name"]) for entry in _list_nox_sessions(noxfile, "-t", "release")}
+    expected_release = {
+        "release-preview",
+        "release-prepare",
+        "release-check",
+        "release-tag",
+        "release-notes",
+        "build-python-sdist",
+        "build-python-wheel",
+        "release-bundle",
+        "publish-python",
+    }
+    if robust_demo__add_rust_extension:
+        expected_release |= {"package-rust", "check-rust-semver", "publish-rust"}
+    assert release_names == expected_release
+
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
@@ -299,8 +376,9 @@ def test_commitizen_synchronizes_cargo_only_for_maturin(
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
-def test_pyproject_declares_automation_dependency_group_and_pytest_testpaths(robust_demo: Path) -> None:
+def test_pyproject_and_pyright_configuration_stay_lean(robust_demo: Path) -> None:
     pyproject = load_toml(robust_demo / "pyproject.toml")
+    pyright = json.loads((robust_demo / "pyrightconfig.json").read_text(encoding="utf-8"))
     groups = pyproject["dependency-groups"]
 
     assert (
@@ -308,7 +386,8 @@ def test_pyproject_declares_automation_dependency_group_and_pytest_testpaths(rob
         {"include-group": "automation"} in groups["dev"],
         any(isinstance(dep, str) and dep.startswith("typer") for dep in groups["dev"]),
         pyproject["tool"]["pytest"]["ini_options"]["testpaths"],
-    ) == (True, True, True, ["tests"])
+        pyright["include"],
+    ) == (True, True, False, ["tests"], ["src", "tests"])
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

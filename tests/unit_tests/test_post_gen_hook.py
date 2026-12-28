@@ -32,7 +32,7 @@ def test_files_removed_for_bitbucket(robust_demo: Path, removed_relative_path: s
     argvalues=[
         "rust",
         "src/robust_python_demo_python/_native.pyi",
-        "scripts/release_tools/rust.py",
+        "scripts/check-rust-semver.py",
         ".github/workflows/lint-rust.yml",
         ".github/workflows/build-rust.yml",
         ".github/workflows/test-rust.yml",
@@ -65,13 +65,17 @@ def test_rust_gitlab_includes_removed_for_pure_python(robust_demo: Path, removed
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [False, True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [False, True], indirect=True)
-def test_release_tools_rust_module_matches_rust_extension_flag(
+def test_check_rust_semver_script_matches_public_rust_flags(
     robust_demo: Path,
     robust_demo__add_rust_extension: bool,
+    robust_demo__publish_rust_package: bool,
 ) -> None:
-    rust_module = robust_demo / "scripts/release_tools/rust.py"
+    semver_script = robust_demo / "scripts/check-rust-semver.py"
 
-    assert rust_module.is_file() is robust_demo__add_rust_extension
+    assert (robust_demo / "scripts/release.py").is_file()
+    assert (robust_demo / "scripts/release-artifacts.py").is_file()
+    assert semver_script.is_file() is (robust_demo__add_rust_extension and robust_demo__publish_rust_package)
+    assert not (robust_demo / "scripts/release_tools").exists()
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

@@ -1,13 +1,29 @@
+import importlib.util
 import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Protocol
+from typing import cast
 
 import pytest
 import toml
 
 from tests.constants import REPO_FOLDER
-from tests.plugins.release_tools import RenderedReleaseTools
+
+
+class _ExtractChangelog(Protocol):
+    def __call__(self, changelog: Path, version: str) -> str: ...
+
+
+def _load_extract_changelog(repository: Path) -> _ExtractChangelog:
+    script = repository / "scripts" / "release.py"
+    spec = importlib.util.spec_from_file_location("_rendered_release_script", script)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return cast("_ExtractChangelog", module.extract_changelog_section)
 
 
 def _run(command: list[str], repository: Path) -> subprocess.CompletedProcess[str]:
@@ -200,11 +216,11 @@ def test_commitizen_maturin_prerelease_round_trip(robust_demo: Path, tmp_path: P
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
 def test_write_release_notes_succeeds_on_first_and_second_untagged_releases(
     robust_demo: Path,
-    release_tools: RenderedReleaseTools,
     tmp_path: Path,
 ) -> None:
     repository = tmp_path / "untagged-notes-project"
     _ = shutil.copytree(robust_demo, repository)
+    extract_changelog_section = _load_extract_changelog(repository)
     _ = _run(["uv", "lock", "--offline"], repository)
     _ = _run(["git", "init", "--initial-branch", "main"], repository)
     _ = _run(["git", "add", "."], repository)
@@ -232,7 +248,7 @@ def test_write_release_notes_succeeds_on_first_and_second_untagged_releases(
     _ = _run(["git", "add", "pyproject.toml", "uv.lock", "CHANGELOG.md"], repository)
     _ = _run(["git", "commit", "-m", "chore(release): v0.1.0"], repository)
 
-    first_section = release_tools.metadata.extract_changelog_section(repository / "CHANGELOG.md", "0.1.0")
+    first_section = extract_changelog_section(repository / "CHANGELOG.md", "0.1.0")
     assert "## v0.1.0 (" in first_section
     assert "first feature" in first_section
 
@@ -260,7 +276,7 @@ def test_write_release_notes_succeeds_on_first_and_second_untagged_releases(
     _ = _run(["git", "add", "pyproject.toml", "uv.lock", "CHANGELOG.md"], repository)
     _ = _run(["git", "commit", "-m", "chore(release): v0.1.1"], repository)
 
-    second_section = release_tools.metadata.extract_changelog_section(repository / "CHANGELOG.md", "0.1.1")
+    second_section = extract_changelog_section(repository / "CHANGELOG.md", "0.1.1")
     assert "## v0.1.1 (" in second_section
     assert "second bugfix" in second_section
     assert "## v0.1.0 (" not in second_section
@@ -288,7 +304,7 @@ def test_rendered_nox_release_cli_runs_end_to_end_without_mocks(robust_demo: Pat
     _ = _run(["git", "add", "pyproject.toml", "uv.lock", "CHANGELOG.md"], repository)
     _ = _run(["git", "commit", "-m", "chore(release): v0.1.0"], repository)
     _ = _run([*nox_prefix, "-s", "release-tag"], repository)
-    _ = _run([*nox_prefix, "-s", "release-check-tag", "--", "v0.1.0", "--main-ref", "main"], repository)
+    _ = _run([*nox_prefix, "-s", "release-check", "--", "--tag", "v0.1.0", "--main-ref", "main"], repository)
 
     assert "## v0.1.0 (" in notes_text
     assert "add feature" in notes_text

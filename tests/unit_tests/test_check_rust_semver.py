@@ -1,14 +1,15 @@
 import http.client
+import importlib.util
 import io
 import json
+import subprocess
 import urllib.error
+from collections.abc import Callable
 from email.message import Message
+from pathlib import Path
 from types import ModuleType
 
 import pytest
-
-from tests.plugins.release_tools import RecordingRunner
-from tests.plugins.release_tools import RenderedReleaseTools
 
 
 class _FailingResponse:
@@ -29,126 +30,123 @@ def _crates_response(stable_version: object) -> io.BytesIO:
     return io.BytesIO(json.dumps({"crate": {"max_stable_version": stable_version}}).encode())
 
 
-def _rust_module(release_tools: RenderedReleaseTools) -> ModuleType:
-    assert release_tools.rust is not None
-    return release_tools.rust
+@pytest.fixture
+def semver_module(robust_demo: Path) -> ModuleType:
+    script = robust_demo / "scripts" / "check-rust-semver.py"
+    spec = importlib.util.spec_from_file_location(f"_check_rust_semver_{robust_demo.parent.name}", script)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
-def test__has_stable_baseline_with_missing_crate(
-    release_tools: RenderedReleaseTools,
+def test_has_stable_baseline_with_missing_crate(
+    semver_module: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rust = _rust_module(release_tools)
-
     def raise_not_found(*_arguments: object, **_options: object) -> object:
         raise urllib.error.HTTPError("https://crates.io", 404, "missing", Message(), None)
 
-    monkeypatch.setattr(rust.urllib.request, "urlopen", raise_not_found)
+    monkeypatch.setattr(semver_module.urllib.request, "urlopen", raise_not_found)
 
-    assert rust._has_stable_baseline("missing-crate", "test-user-agent") is False
+    assert semver_module.has_stable_baseline("missing-crate", "test-user-agent") is False
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
-def test__has_stable_baseline_with_explicit_null_stable_version(
-    release_tools: RenderedReleaseTools,
+def test_has_stable_baseline_with_explicit_null_stable_version(
+    semver_module: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rust = _rust_module(release_tools)
     monkeypatch.setattr(
-        rust.urllib.request,
+        semver_module.urllib.request,
         "urlopen",
         lambda *_arguments, **_options: _crates_response(None),
     )
 
-    assert rust._has_stable_baseline("prerelease-only", "test-user-agent") is False
+    assert semver_module.has_stable_baseline("prerelease-only", "test-user-agent") is False
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
-def test__has_stable_baseline_rejects_missing_stable_version_field(
-    release_tools: RenderedReleaseTools,
+def test_has_stable_baseline_rejects_missing_stable_version_field(
+    semver_module: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rust = _rust_module(release_tools)
     monkeypatch.setattr(
-        rust.urllib.request,
+        semver_module.urllib.request,
         "urlopen",
         lambda *_arguments, **_options: io.BytesIO(b'{"crate": {}}'),
     )
 
-    with pytest.raises(release_tools.errors.RustBaselineError):
-        rust._has_stable_baseline("incomplete", "test-user-agent")
+    with pytest.raises(semver_module.RustSemverError):
+        semver_module.has_stable_baseline("incomplete", "test-user-agent")
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
-def test__has_stable_baseline_rejects_non_not_found_http_error(
-    release_tools: RenderedReleaseTools,
+def test_has_stable_baseline_rejects_non_not_found_http_error(
+    semver_module: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rust = _rust_module(release_tools)
-
     def raise_server_error(*_arguments: object, **_options: object) -> object:
         raise urllib.error.HTTPError("https://crates.io", 503, "unavailable", Message(), None)
 
-    monkeypatch.setattr(rust.urllib.request, "urlopen", raise_server_error)
+    monkeypatch.setattr(semver_module.urllib.request, "urlopen", raise_server_error)
 
-    with pytest.raises(release_tools.errors.RustBaselineError):
-        rust._has_stable_baseline("unavailable", "test-user-agent")
+    with pytest.raises(semver_module.RustSemverError):
+        semver_module.has_stable_baseline("unavailable", "test-user-agent")
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
 @pytest.mark.parametrize(
-    "response",
+    "response_factory",
     [
-        io.BytesIO(b"not-json"),
-        io.BytesIO(b"\xff"),
-        _FailingResponse(OSError("read failed")),
-        _FailingResponse(http.client.IncompleteRead(b"", 1)),
+        lambda: io.BytesIO(b"not-json"),
+        lambda: io.BytesIO(b"\xff"),
+        lambda: _FailingResponse(OSError("read failed")),
+        lambda: _FailingResponse(http.client.IncompleteRead(b"", 1)),
     ],
     ids=["malformed-json", "invalid-utf8", "read-io", "read-protocol"],
 )
-def test__has_stable_baseline_rejects_untrustworthy_response(
-    release_tools: RenderedReleaseTools,
+def test_has_stable_baseline_rejects_untrustworthy_response(
+    semver_module: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
-    response: object,
+    response_factory: Callable[[], object],
 ) -> None:
-    rust = _rust_module(release_tools)
     monkeypatch.setattr(
-        rust.urllib.request,
+        semver_module.urllib.request,
         "urlopen",
-        lambda *_arguments, **_options: response,
+        lambda *_arguments, **_options: response_factory(),
     )
 
-    with pytest.raises(release_tools.errors.RustBaselineError):
-        rust._has_stable_baseline("untrusted", "test-user-agent")
+    with pytest.raises(semver_module.RustSemverError):
+        semver_module.has_stable_baseline("untrusted", "test-user-agent")
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
-def test__has_stable_baseline_rejects_transport_failure(
-    release_tools: RenderedReleaseTools,
+def test_has_stable_baseline_rejects_transport_failure(
+    semver_module: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rust = _rust_module(release_tools)
-
     def raise_transport_error(*_arguments: object, **_options: object) -> object:
         raise urllib.error.URLError("offline")
 
-    monkeypatch.setattr(rust.urllib.request, "urlopen", raise_transport_error)
+    monkeypatch.setattr(semver_module.urllib.request, "urlopen", raise_transport_error)
 
-    with pytest.raises(release_tools.errors.RustBaselineError):
-        rust._has_stable_baseline("untrusted", "test-user-agent")
+    with pytest.raises(semver_module.RustSemverError):
+        semver_module.has_stable_baseline("untrusted", "test-user-agent")
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -156,11 +154,10 @@ def test__has_stable_baseline_rejects_transport_failure(
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
 @pytest.mark.parametrize("baseline", ["missing", "unstable"])
 def test_check_rust_semver_without_stable_baseline_skips_cargo_checker(
-    release_tools: RenderedReleaseTools,
+    semver_module: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     baseline: str,
 ) -> None:
-    rust = _rust_module(release_tools)
     if baseline == "missing":
 
         def response(*_arguments: object, **_options: object) -> object:
@@ -171,12 +168,12 @@ def test_check_rust_semver_without_stable_baseline_skips_cargo_checker(
         def response(*_arguments: object, **_options: object) -> object:
             return _crates_response(None)
 
-    monkeypatch.setattr(rust.urllib.request, "urlopen", response)
-    runner = RecordingRunner()
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(semver_module.urllib.request, "urlopen", response)
+    monkeypatch.setattr(semver_module.subprocess, "run", lambda cmd, **_kw: calls.append(tuple(cmd)))
 
-    rust.check_rust_semver(runner, release_tools.config.CONFIGURATION)
-
-    assert runner.calls == []
+    assert semver_module.main([]) == 0
+    assert calls == []
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -184,24 +181,24 @@ def test_check_rust_semver_without_stable_baseline_skips_cargo_checker(
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
 @pytest.mark.parametrize("preinstalled", [False, True], ids=["installs-tool", "uses-existing-tool"])
 def test_check_rust_semver_with_stable_baseline_runs_checker(
-    release_tools: RenderedReleaseTools,
+    semver_module: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     preinstalled: bool,
 ) -> None:
-    rust = _rust_module(release_tools)
+    calls: list[tuple[object, ...]] = []
     monkeypatch.setattr(
-        rust.urllib.request,
+        semver_module.urllib.request,
         "urlopen",
         lambda *_arguments, **_options: _crates_response("1.2.3"),
     )
     monkeypatch.setattr(
-        rust.shutil,
+        semver_module.shutil,
         "which",
         lambda _name: "/usr/bin/cargo-semver-checks" if preinstalled else None,
     )
-    runner = RecordingRunner()
+    monkeypatch.setattr(semver_module.subprocess, "run", lambda cmd, **_kw: calls.append(tuple(cmd)))
 
-    rust.check_rust_semver(runner, release_tools.config.CONFIGURATION)
+    assert semver_module.main([]) == 0
 
     expected_calls: list[tuple[object, ...]] = []
     if not preinstalled:
@@ -212,7 +209,36 @@ def test_check_rust_semver_with_stable_baseline_runs_checker(
             "semver-checks",
             "check-release",
             "--manifest-path",
-            release_tools.config.CONFIGURATION.rust_core_manifest,
+            str(semver_module.RUST_CORE_MANIFEST),
         )
     )
-    assert runner.calls == expected_calls
+    assert calls == expected_calls
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+@pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
+def test_check_rust_semver_main_returns_exit_2_on_cargo_failure(
+    semver_module: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(semver_module, "has_stable_baseline", lambda: True)
+    monkeypatch.setattr(semver_module.shutil, "which", lambda _name: "/usr/bin/cargo-semver-checks")
+
+    def fail_cargo(*_args: object, **_kwargs: object) -> object:
+        raise subprocess.CalledProcessError(1, ["cargo"])
+
+    monkeypatch.setattr(semver_module.subprocess, "run", fail_cargo)
+
+    assert semver_module.main([]) == 2
+    assert "cargo semver-checks failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+@pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
+def test_check_rust_semver_rejects_unknown_cli_arguments(semver_module: ModuleType) -> None:
+    with pytest.raises(SystemExit) as failure:
+        _ = semver_module.main(["--unknown-flag"])
+    assert failure.value.code == 2

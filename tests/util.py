@@ -106,6 +106,11 @@ def run_git(repo: Path, *args: str) -> str:
 def init_git_repo(repo: Path) -> str:
     """Initialize a test Git repository on main with one commit and return HEAD SHA."""
     _ = run_git(repo, "init", "--initial-branch", "main")
+    _ = run_git(repo, "config", "user.name", "Test Author")
+    _ = run_git(repo, "config", "user.email", "test@example.invalid")
+    _ = run_git(repo, "config", "commit.gpgsign", "false")
+    _ = run_git(repo, "config", "tag.gpgsign", "false")
+    _ = run_git(repo, "config", "core.hooksPath", str(repo / ".git" / "hooks"))
     _ = (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
     _ = run_git(repo, "add", "README.md")
     _ = run_git(repo, "commit", "-m", "feat: initial")

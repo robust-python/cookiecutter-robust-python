@@ -541,7 +541,7 @@ def release_preview(session: Session) -> None:
 
 @nox.session(python=DEFAULT_PYTHON_VERSION, name="release-prepare", tags=[RELEASE])
 def release_prepare(session: Session) -> None:
-    """Resolve the next release version and synchronize project metadata and lockfiles."""
+    """Prepare a release or hotfix commit from develop or hotfix/*."""
     _run_release_script(session, "release.py", "prepare")
 
 

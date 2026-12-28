@@ -307,13 +307,13 @@ Use a per-PR concurrency group with `cancel-in-progress: true` for reviews. Use 
 
 | Owner | Operation | Reads | Writes or hands off |
 | --- | --- | --- | --- |
-| Maintainer | `release-preview` on `develop` (or `main` for a hotfix) | Clean checkout, full history, existing release tags, `.cz.toml` | Proposed version and notes for inspection |
-| Maintainer | Create `release/<version>` from `develop` (or `hotfix/<version>` from `main`), run `release-prepare` once | Chosen increment, `--prerelease rc`, or explicit version | One prepared version updating Python metadata, `uv.lock`, `CHANGELOG.md`, and (for Maturin) `rust/Cargo.toml` and `rust/Cargo.lock` even for a private core |
-| Maintainer | Review the prepared files, commit, and open a PR/MR into `main` | Prepared files and successful Nox process | Exact source commit for the review build |
+| Maintainer | `release-preview` on `develop` (or on `hotfix/*` after committing the hotfix) | Clean checkout, full history, existing release tags, `.cz.toml` | Proposed version and notes for inspection |
+| Maintainer | Run `release-prepare` on up-to-date `develop` (or on `hotfix/*` after committing the hotfix on a branch from `main`) | Clean tree, up-to-date `origin` refs when configured, `main` backmerged into `develop`, and chosen increment/`--prerelease rc`/version | Creates `release/<version>` from `develop` (or commits on `hotfix/*`), updates Python metadata, `uv.lock`, `CHANGELOG.md`, and (for Maturin) `rust/Cargo.toml` and `rust/Cargo.lock`, stages only those files, and commits `chore(release): v<version>` |
+| Maintainer | Review the release commit, push the branch, and open a PR/MR into `main` | Committed release files and successful `release-check` | Exact source commit for the review build |
 | Maintainer after merge | `release-tag` on the merged `main` commit after ordinary checks pass | Prepared version, merged `main`, and full history | Annotated local `v<version>` (or `v<version>-rc.N`). Pushing this tag starts `release-publish` |
 | Maintainer after publication | Open a `main` → `develop` backmerge | Released tag and merged version files | Tag reachable from `develop` before the next release |
 
-Commitizen calculates the version once inside `scripts/release.py prepare` and updates Python metadata/lockfile/changelog (and refreshes `rust/Cargo.lock` + verifies `cargo metadata` on Maturin projects) in a single pass. Assign each file one writer. Wait for `release-prepare` to exit before committing. Any partial update on failure stays available for inspection. CI never bumps a version or creates another tag.
+Commitizen calculates the version once inside `scripts/release.py prepare`, updates Python metadata/lockfile/changelog (and refreshes `rust/Cargo.lock` + verifies `cargo metadata` on Maturin projects), and stages and commits only those release-owned files as `chore(release): v<version>` without `--no-verify` or pushing. Any partial update on failure stays available for inspection without destructive rollbacks. CI never bumps a version or creates another tag.
 
 ### Review and tag builds
 

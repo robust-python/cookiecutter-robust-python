@@ -10,7 +10,7 @@ Run these commands through the locked automation launcher on every provider:
 
 ```console
 uv run --locked --only-group automation nox -s release-preview
-uv run --locked --only-group automation nox -s release-prepare -- <major|minor|patch|version> [--prerelease rc]
+uv run --locked --only-group automation nox -s release-prepare [-- <major|minor|patch|version>] [--prerelease rc]
 uv run --locked --only-group automation nox -s release-check [-- --tag <tag>]
 uv run --locked --only-group automation nox -s release-tag
 uv run --locked --only-group automation nox -s release-notes -- <version-or-tag> release-notes.md
@@ -77,19 +77,29 @@ Every real release (`v0.1.0` onward) then runs the standard CI path with no spec
 
 ## Prepare a release or hotfix
 
-For a planned release from `develop` (or a hotfix from `main`):
+For a planned release from `develop` (requires a clean tree, `main` backmerged into `develop`, and `main`/`develop` in sync with `origin` when configured):
 
 ```console
-git switch develop        # or: git switch main
+git switch develop
 git pull --ff-only
-git switch -c release/<version>   # or: hotfix/<version>
-uv run --locked --only-group automation nox -s release-prepare -- <major|minor|patch|version>
+uv run --locked --only-group automation nox -s release-prepare [-- <major|minor|patch|version>]
 uv run --locked --only-group automation nox -s release-check
 ```
 
-`release-prepare` calculates the next version once through `scripts/release.py prepare` and updates `pyproject.toml`, `uv.lock`, `CHANGELOG.md`{% if cookiecutter.add_rust_extension %}, `rust/Cargo.toml`, and `rust/Cargo.lock`{% endif %} in a single pass. It does not commit, tag, or push.
+For a hotfix from `main`, create the `hotfix/*` branch and commit the fix first, then prepare the release commit on that branch:
 
-Review the diff, commit the release files, push the branch, and open a PR/MR into `main`. Review CI validates metadata, builds and smoke-tests all active distributions, renders `release-notes.md`, and assembles `release-bundle` without registry credentials. Maintainers can also trigger the same read-only review pipeline manually ({% if cookiecutter.repository_provider == "github" %}`workflow_dispatch` on `Release Check`{% elif cookiecutter.repository_provider == "gitlab" %}web pipeline with `PIPELINE_TASK=release-review`{% else %}`custom: release-review`{% endif %}).
+```console
+git switch main
+git pull --ff-only
+git switch -c hotfix/<name>
+# commit the hotfix changes
+uv run --locked --only-group automation nox -s release-prepare -- patch
+uv run --locked --only-group automation nox -s release-check
+```
+
+`release-prepare` infers the context from the active branch (`develop` creates and switches to `release/<version>`; `hotfix/*` stays on the hotfix branch; any other branch including `main` fails), updates {% if cookiecutter.add_rust_extension %}`pyproject.toml`, `uv.lock`, `CHANGELOG.md`, `rust/Cargo.toml`, and `rust/Cargo.lock`{% else %}`pyproject.toml`, `uv.lock`, and `CHANGELOG.md`{% endif %}, stages only those release-owned files, and commits `chore(release): v<version>`. It never pushes, skips pre-commit hooks, or deletes branches/edits on failure.
+
+Review the commit, push the branch, and open a PR/MR into `main`. Review CI validates metadata, builds and smoke-tests all active distributions, renders `release-notes.md`, and assembles `release-bundle` without registry credentials. Maintainers can also trigger the same read-only review pipeline manually ({% if cookiecutter.repository_provider == "github" %}`workflow_dispatch` on `Release Check`{% elif cookiecutter.repository_provider == "gitlab" %}web pipeline with `PIPELINE_TASK=release-review`{% else %}`custom: release-review`{% endif %}).
 
 ## Tag and publish
 

@@ -26,6 +26,21 @@ RUST_CORE_MANIFEST: Path = REPO_ROOT / "rust" / "core" / "Cargo.toml"
 
 SEMVER_PATTERN: re.Pattern[str] = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?$")
 INCREMENT_KEYWORDS: frozenset[str] = frozenset({"MAJOR", "MINOR", "PATCH"})
+MAIN_BRANCH: str = "main"
+DEVELOP_BRANCH: str = "develop"
+RELEASE_BRANCH_PREFIX: str = "release/"
+HOTFIX_BRANCH_PREFIX: str = "hotfix/"
+{%- if cookiecutter.add_rust_extension %}
+RELEASE_OWNED_FILES: tuple[str, ...] = (
+    "pyproject.toml",
+    "uv.lock",
+    "CHANGELOG.md",
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+)
+{%- else %}
+RELEASE_OWNED_FILES: tuple[str, ...] = ("pyproject.toml", "uv.lock", "CHANGELOG.md")
+{%- endif %}
 _GIT_NOT_ANCESTOR_EXIT_CODE = 1
 
 
@@ -72,6 +87,108 @@ def _require_output(*command: str | Path) -> str:
     if not output:
         raise ReleaseError(f"Command {str(command[0])!r} returned empty standard output.")
     return output
+
+
+def _git_exit_code(*args: str, action: str) -> int:
+    """Run one quiet Git probe at REPO_ROOT and return its exit code."""
+    try:
+        completed = subprocess.run(
+            ("git", *args),
+            cwd=REPO_ROOT,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as error:
+        raise ReleaseError(f"Could not run 'git' to {action}: {error}.") from error
+    return completed.returncode
+
+
+def _git_ref_exists(ref: str) -> bool:
+    """Return whether a fully qualified Git ref exists in REPO_ROOT, failing on Git errors."""
+    code = _git_exit_code("show-ref", "--verify", "--quiet", ref, action=f"inspect Git ref {ref!r}")
+    if code == 0:
+        return True
+    if code == 1:
+        return False
+    raise ReleaseError(f"Git could not inspect ref {ref!r} (exit code {code}).")
+
+
+def _is_ancestor(ancestor: str, descendant: str) -> bool:
+    """Return whether ancestor is contained in descendant, failing on Git errors."""
+    code = _git_exit_code(
+        "merge-base",
+        "--is-ancestor",
+        ancestor,
+        descendant,
+        action=f"verify whether {ancestor!r} is contained in {descendant!r}",
+    )
+    if code == 0:
+        return True
+    if code == _GIT_NOT_ANCESTOR_EXIT_CODE:
+        return False
+    raise ReleaseError(f"Git could not verify whether {ancestor!r} is contained in {descendant!r}.")
+
+
+def _require_clean_worktree(action: str) -> None:
+    """Require no tracked or untracked local edits before running a Git-mutating action."""
+    if _run("git", "status", "--porcelain", "--untracked-files=normal", capture=True).strip():
+        raise ReleaseError(f"Working tree is not clean. Commit or stash changes before {action}.")
+
+
+def _current_branch() -> str | None:
+    """Return the active local branch name, None if HEAD is detached, or fail on Git errors."""
+    try:
+        completed = subprocess.run(
+            ("git", "symbolic-ref", "--quiet", "--short", "HEAD"),
+            cwd=REPO_ROOT,
+            check=False,
+            text=True,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as error:
+        raise ReleaseError(f"Could not run 'git' to inspect the current branch: {error}.") from error
+    except UnicodeError as error:
+        raise ReleaseError("Git returned invalid UTF-8 for the current branch name.") from error
+    if completed.returncode == 0:
+        branch = completed.stdout.strip()
+        if not branch:
+            raise ReleaseError("Git returned an empty branch name for HEAD.")
+        return branch
+    if completed.returncode == 1:
+        return None
+    raise ReleaseError(f"Git could not inspect the current branch (exit code {completed.returncode}).")
+
+
+def _require_branch_matches_origin(branch: str) -> None:
+    """Require local branch and origin/<branch> to exist and point to the exact same commit."""
+    local_ref = f"refs/heads/{branch}"
+    remote_ref = f"refs/remotes/origin/{branch}"
+    if not _git_ref_exists(local_ref):
+        raise ReleaseError(f"Local branch {branch!r} does not exist.")
+    if not _git_ref_exists(remote_ref):
+        raise ReleaseError(f"Remote branch 'origin/{branch}' does not exist; push {branch!r} to 'origin' first.")
+    local_sha = _require_output("git", "rev-parse", local_ref)
+    remote_sha = _require_output("git", "rev-parse", remote_ref)
+    if local_sha == remote_sha:
+        return
+    if _is_ancestor(local_ref, remote_ref):
+        raise ReleaseError(f"Branch {branch!r} is behind 'origin/{branch}'. Pull the latest changes first.")
+    if _is_ancestor(remote_ref, local_ref):
+        raise ReleaseError(f"Branch {branch!r} is ahead of 'origin/{branch}'. Push or reconcile it first.")
+    raise ReleaseError(f"Branch {branch!r} has diverged from 'origin/{branch}'. Reconcile it first.")
+
+
+def _require_hotfix_not_behind_origin(branch: str) -> None:
+    """When origin/<hotfix> exists, require local HEAD to contain it (ahead is allowed)."""
+    remote_ref = f"refs/remotes/origin/{branch}"
+    if not _git_ref_exists(remote_ref) or _is_ancestor(remote_ref, "HEAD"):
+        return
+    if _is_ancestor("HEAD", remote_ref):
+        raise ReleaseError(f"Hotfix branch {branch!r} is behind 'origin/{branch}'. Pull the latest changes first.")
+    raise ReleaseError(f"Hotfix branch {branch!r} has diverged from 'origin/{branch}'. Reconcile it first.")
 
 
 def _cz_version() -> str:
@@ -151,8 +268,8 @@ def _verify_cargo_workspace(expected_version: str) -> None:
 {%- endif %}
 
 
-def _resolve_next_version(requested: str | None, *, prerelease: str | None) -> str:
-    """Resolve one SemVer2 version from an explicit value, increment keyword, or Commitizen."""
+def _parse_prepare_request(requested: str | None, *, prerelease: str | None) -> tuple[str | None, list[str]]:
+    """Validate prepare inputs and return an explicit SemVer2 version or Commitizen bump flags."""
     if prerelease is not None and prerelease != "rc":
         raise ReleaseError(f"Unsupported prerelease phase {prerelease!r}; only 'rc' is supported.")
     bump_args: list[str] = []
@@ -163,18 +280,97 @@ def _resolve_next_version(requested: str | None, *, prerelease: str | None) -> s
         if normalized.upper() not in INCREMENT_KEYWORDS:
             if prerelease is not None:
                 raise ReleaseError("Do not combine an explicit version with --prerelease.")
-            return _validate_semver(normalized.removeprefix("v"), label="Version")
+            return _validate_semver(normalized.removeprefix("v"), label="Version"), []
         bump_args.extend(("--increment", normalized.upper()))
     if prerelease is not None:
         bump_args.extend(("--prerelease", prerelease))
-    output = _require_output(_tool("cz"), "bump", "--get-next", "--yes", *bump_args)
-    candidate = output.splitlines()[-1].strip().removeprefix("v")
-    return _validate_semver(candidate, label="Commitizen next version")
+    return None, bump_args
+
+
+def _require_supported_prepare_branch() -> str:
+    """Return the current branch if it is valid for release-prepare, otherwise fail."""
+    branch = _current_branch()
+    if branch is None:
+        raise ReleaseError("HEAD is detached. Switch to 'develop' or a 'hotfix/*' branch before preparing a release.")
+    if branch == MAIN_BRANCH:
+        raise ReleaseError(
+            "Do not run release-prepare on 'main'. Create 'hotfix/<name>' from 'main', commit the fix, and re-run."
+        )
+    if branch == DEVELOP_BRANCH or (
+        branch.startswith(HOTFIX_BRANCH_PREFIX) and len(branch) > len(HOTFIX_BRANCH_PREFIX)
+    ):
+        return branch
+    raise ReleaseError(
+        f"Branch {branch!r} is not supported for release-prepare. Run from 'develop' or a 'hotfix/*' branch."
+    )
+
+
+def _sync_and_verify_origin(branch: str) -> bool:
+    """Fetch origin with tags/pruning when configured and verify required branches are in sync."""
+    remotes = {line.strip() for line in _run("git", "remote", capture=True).splitlines() if line.strip()}
+    if "origin" not in remotes:
+        return False
+    _ = _run("git", "fetch", "origin", "--tags", "--prune")
+    _require_branch_matches_origin(MAIN_BRANCH)
+    if branch == DEVELOP_BRANCH:
+        _require_branch_matches_origin(DEVELOP_BRANCH)
+    else:
+        _require_hotfix_not_behind_origin(branch)
+    return True
+
+
+def _validate_hotfix_ancestry(branch: str) -> None:
+    """Require a hotfix branch to sit ahead of main without pulling in unreleased develop commits."""
+    main_ref = f"refs/heads/{MAIN_BRANCH}"
+    if not _is_ancestor(main_ref, "HEAD"):
+        raise ReleaseError(f"Hotfix branch {branch!r} is not based on 'main'.")
+    if _require_output("git", "rev-list", "--count", f"{main_ref}..HEAD") == "0":
+        raise ReleaseError(f"Hotfix branch {branch!r} has no commits ahead of 'main'. Commit the hotfix changes first.")
+    develop_ref = f"refs/heads/{DEVELOP_BRANCH}"
+    if _git_ref_exists(develop_ref) and not _is_ancestor(develop_ref, main_ref) and _is_ancestor(develop_ref, "HEAD"):
+        raise ReleaseError(
+            f"Hotfix branch {branch!r} includes unreleased commits from 'develop'. Branch hotfixes from 'main'."
+        )
+
+
+def _validate_prepare_context() -> tuple[str, bool]:
+    """Validate clean tree, branch context, local main, origin freshness, and ancestry."""
+    _require_clean_worktree("preparing a release")
+    branch = _require_supported_prepare_branch()
+    if not _git_ref_exists(f"refs/heads/{MAIN_BRANCH}"):
+        raise ReleaseError("Local branch 'main' does not exist.")
+    has_origin = _sync_and_verify_origin(branch)
+    if branch == DEVELOP_BRANCH:
+        if not _is_ancestor(f"refs/heads/{MAIN_BRANCH}", f"refs/heads/{DEVELOP_BRANCH}"):
+            raise ReleaseError(
+                "Branch 'main' is not contained in 'develop'. Backmerge 'main' into 'develop' before preparing a release."
+            )
+    else:
+        _validate_hotfix_ancestry(branch)
+    return branch, has_origin
 
 
 def prepare_release(requested: str | None = None, *, prerelease: str | None = None) -> str:
-    """Resolve one release version and synchronize project metadata, changelog, and lockfiles."""
-    version = _resolve_next_version(requested, prerelease=prerelease)
+    """Prepare a release or hotfix commit, creating release/<version> when run from develop."""
+    explicit_version, bump_args = _parse_prepare_request(requested, prerelease=prerelease)
+    branch, has_origin = _validate_prepare_context()
+    if explicit_version is not None:
+        current_version = _cz_version()
+        if explicit_version == current_version:
+            raise ReleaseError(f"Requested release version {explicit_version!r} matches current version.")
+        version = explicit_version
+    else:
+        output = _require_output(_tool("cz"), "bump", "--get-next", "--yes", *bump_args)
+        version = _validate_semver(output.splitlines()[-1].strip().removeprefix("v"), label="Commitizen next version")
+    if _git_ref_exists(f"refs/tags/v{version}"):
+        raise ReleaseError(f"Release tag 'v{version}' already exists.")
+    if branch == DEVELOP_BRANCH:
+        release_branch = f"{RELEASE_BRANCH_PREFIX}{version}"
+        if _git_ref_exists(f"refs/heads/{release_branch}"):
+            raise ReleaseError(f"Release branch {release_branch!r} already exists.")
+        if has_origin and _git_ref_exists(f"refs/remotes/origin/{release_branch}"):
+            raise ReleaseError(f"Remote release branch 'origin/{release_branch}' already exists.")
+        _ = _run("git", "checkout", "-b", release_branch)
     _ = _run(
         _tool("cz"),
         "bump",
@@ -188,6 +384,9 @@ def prepare_release(requested: str | None = None, *, prerelease: str | None = No
     _ = _run("cargo", "update", "--workspace", "--manifest-path", RUST_WORKSPACE_MANIFEST)
     _verify_cargo_workspace(version)
 {%- endif %}
+    _ = extract_changelog_section(CHANGELOG, version)
+    _ = _run("git", "add", "--", *RELEASE_OWNED_FILES)
+    _ = _run("git", "commit", "-m", f"chore(release): v{version}")
     return version
 
 
@@ -205,18 +404,8 @@ def _verify_annotated_tag(tag: str, *, expected_version: str, main_ref: str, exp
     tagged_commit = _require_output("git", "rev-parse", f"refs/tags/{tag}^0")
     if tagged_commit != target_sha:
         raise ReleaseError(f"Release tag {tag!r} targets {tagged_commit}, expected {target_sha}.")
-    try:
-        completed = subprocess.run(
-            ("git", "merge-base", "--is-ancestor", f"refs/tags/{tag}^0", main_ref),
-            cwd=REPO_ROOT,
-            check=False,
-        )
-    except OSError as error:
-        raise ReleaseError(f"Could not run 'git' to verify release tag ancestry: {error}.") from error
-    if completed.returncode == _GIT_NOT_ANCESTOR_EXIT_CODE:
+    if not _is_ancestor(f"refs/tags/{tag}^0", main_ref):
         raise ReleaseError(f"Release tag {tag!r} is not contained in {main_ref!r}.")
-    if completed.returncode != 0:
-        raise ReleaseError(f"Git could not verify whether release tag {tag!r} is contained in {main_ref!r}.")
 
 
 def check_release(
@@ -262,8 +451,7 @@ def write_release_notes(requested_version: str | None = None, output_path: Path 
 
 def create_release_tag(requested_version: str | None = None) -> str:
     """Create a local annotated Git tag for the prepared release version on a clean tree."""
-    if _run("git", "status", "--porcelain", capture=True).strip():
-        raise ReleaseError("Working tree is not clean. Commit or stash changes before tagging a release.")
+    _require_clean_worktree("tagging a release")
     project_version = _cz_version()
     target_version = project_version if requested_version is None else requested_version.strip().removeprefix("v")
     _ = _validate_semver(target_version, label="Requested tag version")
@@ -272,17 +460,7 @@ def create_release_tag(requested_version: str | None = None) -> str:
             f"Requested tag 'v{target_version}' does not match Commitizen project version {project_version!r}."
         )
     tag = f"v{target_version}"
-    try:
-        exists = subprocess.run(
-            ("git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"),
-            cwd=REPO_ROOT,
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except OSError as error:
-        raise ReleaseError(f"Could not run 'git' to inspect existing tags: {error}.") from error
-    if exists.returncode == 0:
+    if _git_ref_exists(f"refs/tags/{tag}"):
         raise ReleaseError(f"Release tag {tag!r} already exists.")
     _ = _run("git", "tag", "--annotate", tag, "--message", f"Release {tag}")
     return tag
@@ -319,7 +497,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="release.py")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    prepare_cmd = subparsers.add_parser("prepare", help="Resolve version and update metadata/locks.")
+    prepare_cmd = subparsers.add_parser("prepare", help="Prepare a release/hotfix branch, bump metadata, and commit.")
     _ = prepare_cmd.add_argument("requested_version", nargs="?", default=None)
     _ = prepare_cmd.add_argument("--prerelease", default=None)
 

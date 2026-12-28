@@ -289,8 +289,14 @@ def test_rendered_nox_release_cli_runs_end_to_end_without_mocks(robust_demo: Pat
     _ = shutil.copytree(robust_demo, repository)
     _ = _run(["uv", "lock", "--offline"], repository)
     _ = _run(["git", "init", "--initial-branch", "main"], repository)
+    _ = _run(["git", "config", "user.name", "Release Test"], repository)
+    _ = _run(["git", "config", "user.email", "release-test@example.invalid"], repository)
+    _ = _run(["git", "config", "commit.gpgsign", "false"], repository)
+    _ = _run(["git", "config", "tag.gpgsign", "false"], repository)
+    _ = _run(["git", "config", "core.hooksPath", str(repository / ".git" / "hooks")], repository)
     _ = _run(["git", "add", "."], repository)
     _ = _run(["git", "commit", "-m", "chore: initialize project"], repository)
+    _ = _run(["git", "checkout", "-b", "develop", "main"], repository)
     _ = (repository / "feature.txt").write_text("feature\n", encoding="utf-8")
     _ = _run(["git", "add", "feature.txt"], repository)
     _ = _run(["git", "commit", "-m", "feat: add feature"], repository)
@@ -298,13 +304,29 @@ def test_rendered_nox_release_cli_runs_end_to_end_without_mocks(robust_demo: Pat
     nox_prefix = ["uv", "run", "--locked", "--only-group", "automation", "nox"]
     _ = _run([*nox_prefix, "-s", "release-preview"], repository)
     _ = _run([*nox_prefix, "-s", "release-prepare"], repository)
+    assert _run(["git", "symbolic-ref", "--short", "HEAD"], repository).stdout.strip() == "release/0.1.0"
+    assert _run(["git", "log", "-1", "--format=%s"], repository).stdout.strip() == "chore(release): v0.1.0"
+    assert _run(["git", "status", "--porcelain"], repository).stdout.strip() == ""
+
     _ = _run([*nox_prefix, "-s", "release-check"], repository)
     _ = _run([*nox_prefix, "-s", "release-notes"], repository)
     notes_text = (repository / "release-notes.md").read_text(encoding="utf-8")
-    _ = _run(["git", "add", "pyproject.toml", "uv.lock", "CHANGELOG.md"], repository)
-    _ = _run(["git", "commit", "-m", "chore(release): v0.1.0"], repository)
+    (repository / "release-notes.md").unlink()
+    _ = _run(["git", "checkout", "main"], repository)
+    _ = _run(["git", "merge", "--no-ff", "release/0.1.0", "-m", "Merge release/0.1.0"], repository)
     _ = _run([*nox_prefix, "-s", "release-tag"], repository)
     _ = _run([*nox_prefix, "-s", "release-check", "--", "--tag", "v0.1.0", "--main-ref", "main"], repository)
 
     assert "## v0.1.0 (" in notes_text
     assert "add feature" in notes_text
+
+    _ = _run(["git", "checkout", "-b", "hotfix/fix-bug", "main"], repository)
+    _ = (repository / "hotfix.txt").write_text("fix\n", encoding="utf-8")
+    _ = _run(["git", "add", "hotfix.txt"], repository)
+    _ = _run(["git", "commit", "-m", "fix: urgent bug"], repository)
+    _ = _run([*nox_prefix, "-s", "release-prepare", "--", "patch"], repository)
+    assert _run(["git", "symbolic-ref", "--short", "HEAD"], repository).stdout.strip() == "hotfix/fix-bug"
+    assert _run(["git", "log", "-1", "--format=%s"], repository).stdout.strip() == "chore(release): v0.1.1"
+    assert _run(["git", "status", "--porcelain"], repository).stdout.strip() == ""
+    _ = _run([*nox_prefix, "-s", "release-check"], repository)
+    assert "## v0.1.1 (" in (repository / "CHANGELOG.md").read_text(encoding="utf-8")

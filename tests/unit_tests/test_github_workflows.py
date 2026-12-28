@@ -199,7 +199,7 @@ def test_release_publish_has_no_pat_or_app_credentials_and_fetches_main_ancestry
         "git fetch origin main:refs/remotes/origin/main --tags",
     )
     assert "nox -s release-check -- --tag" in check_step["run"]
-    assert "--expected-sha" in check_step["run"]
+    assert "--expected-sha" not in check_step["run"]
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -209,6 +209,17 @@ def test_release_publish_has_no_pat_or_app_credentials_and_fetches_main_ancestry
 )
 def test_old_release_workflows_are_removed(robust_demo: Path, old_workflow: str) -> None:
     assert not (robust_demo / ".github/workflows" / old_workflow).exists()
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_pure_python_release_build_runs_in_single_combined_job(robust_demo: Path) -> None:
+    jobs = _workflow(robust_demo, "release-build.yml")["jobs"]
+
+    assert set(jobs) == {"release-bundle"}
+    commands = [step["run"] for step in jobs["release-bundle"]["steps"] if "run" in step]
+    assert any("nox -s build-python" in cmd for cmd in commands)
+    assert any("nox -s release-bundle" in cmd for cmd in commands)
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)

@@ -161,28 +161,6 @@ def test_validate_cargo_workspace_versions_rejects_invalid_metadata(
         module.validate_cargo_workspace_versions(payload, "1.2.0")
 
 
-@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
-@pytest.mark.parametrize(
-    ("robust_demo__add_rust_extension", "robust_demo__publish_rust_package"),
-    [(False, False), (True, False)],
-    indirect=True,
-    ids=["pure-python", "maturin-private"],
-)
-def test_release_script_gates_publish_rust_via_constants(
-    robust_demo: Path,
-    robust_demo__add_rust_extension: bool,
-) -> None:
-    module = _load_release_script(robust_demo, f"gate_pub_{robust_demo__add_rust_extension}")
-
-    assert module.ADD_RUST_EXTENSION is robust_demo__add_rust_extension
-    assert module.PUBLISH_RUST_PACKAGE is False
-    with pytest.raises(module.ReleaseError, match="Rust crate publication is disabled"):
-        module.publish_rust()
-    with pytest.raises(SystemExit) as exc_info:
-        _ = module._build_parser().parse_args(["publish-rust"])
-    assert exc_info.value.code == 2
-
-
 def test_template_scripts_avoid_jinja_block_conditionals() -> None:
     scripts_dir = COOKIECUTTER_FOLDER / "scripts"
     block_hits = [
@@ -755,49 +733,21 @@ def test_write_release_notes_writes_default_and_custom_paths_and_rejects_mismatc
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
-def test_create_release_tag_creates_annotated_tag_and_rejects_duplicates(
+def test_check_release_accepts_annotated_tag_on_main_and_rejects_mismatched_target(
     robust_demo: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module, repo, _ = _prepare_git_release_repo(robust_demo, tmp_path, monkeypatch, suffix="tag_ok")
-
-    assert module.create_release_tag() == "v1.2.0"
-    assert run_git(repo, "cat-file", "-t", "refs/tags/v1.2.0") == "tag"
-    with pytest.raises(module.ReleaseError, match="already exists"):
-        _ = module.create_release_tag()
-
-
-@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
-@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
-def test_create_release_tag_rejects_dirty_tree_and_version_mismatch(
-    robust_demo: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module, repo, _ = _prepare_git_release_repo(robust_demo, tmp_path, monkeypatch, suffix="tag_err")
-
-    with pytest.raises(module.ReleaseError, match="does not match Commitizen"):
-        _ = module.create_release_tag("9.9.9")
-
-    _ = (repo / "untracked.txt").write_text("dirty\n", encoding="utf-8")
-    with pytest.raises(module.ReleaseError, match="Working tree is not clean"):
-        _ = module.create_release_tag()
-
-
-@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
-@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
-def test_check_release_accepts_annotated_tag_on_main_and_rejects_sha_mismatch(
-    robust_demo: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module, repo, release_sha = _prepare_git_release_repo(robust_demo, tmp_path, monkeypatch, suffix="check_ok")
+    module, repo, _ = _prepare_git_release_repo(robust_demo, tmp_path, monkeypatch, suffix="check_ok")
     _ = run_git(repo, "tag", "--annotate", "v1.2.0", "--message", "Release v1.2.0")
 
-    assert module.check_release(expected_sha=release_sha, tag="v1.2.0", main_ref="main") == "1.2.0"
-    with pytest.raises(module.ReleaseError, match="does not match expected"):
-        _ = module.check_release(expected_sha="0" * 40, tag="v1.2.0", main_ref="main")
+    assert module.check_release(tag="v1.2.0", main_ref="main") == "1.2.0"
+
+    _ = (repo / "extra.txt").write_text("extra\n", encoding="utf-8")
+    _ = run_git(repo, "add", "extra.txt")
+    _ = run_git(repo, "commit", "-m", "chore: advance head past tag")
+    with pytest.raises(module.ReleaseError, match="expected HEAD"):
+        _ = module.check_release(tag="v1.2.0", main_ref="main")
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
@@ -847,75 +797,3 @@ def test_main_check_rejects_empty_main_ref_argument(
 
     assert exit_code == 2
     assert "--main-ref must not be empty" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
-@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
-@pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
-def test_publish_rust_publishes_on_stable_annotated_tag(
-    robust_demo: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    repo = tmp_path / "rust-pub-ok"
-    repo.mkdir()
-    _ = init_git_repo(repo)
-    _ = run_git(repo, "tag", "--annotate", "v1.2.3", "--message", "Release v1.2.3")
-
-    module = _load_release_script(robust_demo, "publish_rust_ok")
-    monkeypatch.setattr(module, "REPO_ROOT", repo)
-    monkeypatch.setattr(module, "_cz_version", lambda: "1.2.3")
-    cargo_calls: list[tuple[object, ...]] = []
-    original_run = module._run
-
-    def intercept_cargo(*command: object, capture: bool = False) -> str:
-        if command and command[0] == "cargo":
-            if capture and "metadata" in command:
-                return json.dumps({"packages": [{"version": "1.2.3"}]})
-            cargo_calls.append(command)
-            return ""
-        return str(original_run(*command, capture=capture))
-
-    monkeypatch.setattr(module, "_run", intercept_cargo)
-
-    module.publish_rust()
-
-    assert cargo_calls == [("cargo", "publish", "--locked", "--manifest-path", module.RUST_CORE_MANIFEST)]
-
-
-@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
-@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
-@pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
-@pytest.mark.parametrize(
-    ("tags_to_create", "expected_error"),
-    [
-        ([], "annotated release tag"),
-        ([("v1.2.3", False)], "must be annotated"),
-        ([("v1.2.3-rc.1", True)], "release candidate"),
-        ([("v1.2.3", True), ("v1.2.4", True)], "Multiple release tags"),
-        ([("v9.9.9", True)], "does not match Commitizen"),
-    ],
-    ids=["untagged", "lightweight", "rc-tag", "multiple-tags", "version-mismatch"],
-)
-def test_publish_rust_rejects_invalid_tag_states(
-    robust_demo: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    tags_to_create: list[tuple[str, bool]],
-    expected_error: str,
-) -> None:
-    repo = tmp_path / "rust-pub-err"
-    repo.mkdir()
-    _ = init_git_repo(repo)
-    for tag_name, annotated in tags_to_create:
-        if annotated:
-            _ = run_git(repo, "tag", "--annotate", tag_name, "--message", tag_name)
-        else:
-            _ = run_git(repo, "tag", tag_name)
-
-    module = _load_release_script(robust_demo, "publish_rust_err")
-    monkeypatch.setattr(module, "REPO_ROOT", repo)
-    monkeypatch.setattr(module, "_cz_version", lambda: "1.2.3")
-
-    with pytest.raises(module.ReleaseError, match=expected_error):
-        module.publish_rust()

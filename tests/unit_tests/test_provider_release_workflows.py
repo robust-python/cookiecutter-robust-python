@@ -89,7 +89,7 @@ def test_gitlab_uses_modular_includes_and_automates_tag_publication_without_bypa
     assert "GITLAB_RELEASE_ENABLED" not in publish_text
     tag_check_commands = "\n".join(check["release-check-tag"]["script"])
     assert "nox -s release-check -- --tag" in tag_check_commands
-    assert "--expected-sha" in tag_check_commands
+    assert "--expected-sha" not in tag_check_commands
     assert (
         publish["publish-python"]["id_tokens"],
         "--trusted-publishing automatic" in publish["publish-python"]["script"][0],

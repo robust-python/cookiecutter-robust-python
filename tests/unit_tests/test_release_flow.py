@@ -19,10 +19,8 @@ from tests.util import loaded_rendered_noxfile
 _ISOLATED_RELEASE_SCRIPT_SESSIONS = (
     ("release_prepare", "release.py", "prepare"),
     ("release_check", "release.py", "check"),
-    ("release_tag", "release.py", "tag"),
     ("release_notes", "release.py", "notes"),
     ("release_bundle", "release-artifacts.py", "bundle"),
-    ("publish_python", "release-artifacts.py", "publish-python"),
 )
 
 _BUILD_PYTHON_SESSIONS = (
@@ -55,9 +53,17 @@ class _SessionSkippedError(Exception):
 
 
 class _RecordingNoxSession:
-    def __init__(self, posargs: list[str], *, run_output: str | None = None, python: str = "3.14") -> None:
+    def __init__(
+        self,
+        posargs: list[str],
+        *,
+        run_output: str | None = None,
+        run_outputs: dict[tuple[object, ...], str] | None = None,
+        python: str = "3.14",
+    ) -> None:
         self.posargs: list[str] = posargs
         self.run_output: str | None = run_output
+        self.run_outputs: dict[tuple[object, ...], str] = run_outputs or {}
         self.python: str = python
         self.virtualenv: SimpleNamespace = SimpleNamespace(location="fake-venv")
         self.calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
@@ -69,6 +75,8 @@ class _RecordingNoxSession:
 
     def run(self, *arguments: object, **options: object) -> str | None:
         self.calls.append((arguments, options))
+        if arguments in self.run_outputs:
+            return self.run_outputs[arguments]
         return self.run_output
 
     def run_install(self, *arguments: object, **options: object) -> None:
@@ -187,18 +195,16 @@ def test_standalone_tool_sessions_use_python_false_and_uvx(
 @pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
 @pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
 @pytest.mark.parametrize(
-    ("session_name", "expected_python_is_false", "expected_command_head"),
+    ("session_name", "expected_command_head"),
     [
-        ("package_rust", True, ("cargo", "package", "--locked", "--manifest-path")),
-        ("check_rust_semver", True, (sys.executable,)),
-        ("publish_rust", False, ("python",)),
+        ("package_rust", ("cargo", "package", "--locked", "--manifest-path")),
+        ("check_rust_semver", (sys.executable,)),
     ],
-    ids=["package-rust", "check-rust-semver", "publish-rust"],
+    ids=["package-rust", "check-rust-semver"],
 )
-def test_rust_release_session_uses_expected_isolation_and_command(
+def test_rust_no_venv_release_sessions_use_python_false(
     rendered_release_noxfile: ModuleType,
     session_name: str,
-    expected_python_is_false: bool,
     expected_command_head: tuple[str, ...],
 ) -> None:
     session = _RecordingNoxSession([])
@@ -206,14 +212,132 @@ def test_rust_release_session_uses_expected_isolation_and_command(
 
     func(session)
 
-    if expected_python_is_false:
-        assert getattr(func, "python", None) is False
-        assert session.install_calls == []
-        assert session.calls[0][1].get("external") is True
-    else:
-        assert getattr(func, "python", None) == vars(rendered_release_noxfile)["DEFAULT_PYTHON_VERSION"]
-        assert len(session.install_calls) == 1
+    assert getattr(func, "python", None) is False
+    assert session.install_calls == []
+    assert session.calls[0][1].get("external") is True
     assert session.calls[0][0][: len(expected_command_head)] == expected_command_head
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_nox_release_tag_creates_annotated_tag_and_enforces_preconditions(
+    rendered_release_noxfile: ModuleType,
+) -> None:
+    func = _session_function(rendered_release_noxfile, "release_tag")
+
+    ok_session = _RecordingNoxSession(
+        [],
+        run_outputs={
+            ("git", "status", "--porcelain", "--untracked-files=normal"): "",
+            ("cz", "version", "--project"): "1.2.0\n",
+            ("git", "tag", "--list", "v1.2.0"): "",
+        },
+    )
+    func(ok_session)
+    assert ok_session.calls[-1] == (
+        ("git", "tag", "--annotate", "v1.2.0", "--message", "Release v1.2.0"),
+        {"external": True},
+    )
+
+    dirty_session = _RecordingNoxSession(
+        [], run_outputs={("git", "status", "--porcelain", "--untracked-files=normal"): "?? dirty.txt\n"}
+    )
+    with pytest.raises(_SessionError, match="Working tree is not clean"):
+        func(dirty_session)
+
+    dup_session = _RecordingNoxSession(
+        [],
+        run_outputs={
+            ("git", "status", "--porcelain", "--untracked-files=normal"): "",
+            ("cz", "version", "--project"): "1.2.0\n",
+            ("git", "tag", "--list", "v1.2.0"): "v1.2.0\n",
+        },
+    )
+    with pytest.raises(_SessionError, match="already exists"):
+        func(dup_session)
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [False], indirect=True)
+def test_nox_publish_python_validates_guards_prereleases_and_uploads(
+    rendered_release_noxfile: ModuleType,
+    tmp_path: Path,
+) -> None:
+    func = _session_function(rendered_release_noxfile, "publish_python")
+    stable = tmp_path / "demo-1.2.3-py3-none-any.whl"
+    rc = tmp_path / "demo-1.2.3rc1-py3-none-any.whl"
+    _ = stable.write_bytes(b"wheel")
+    _ = rc.write_bytes(b"wheel")
+
+    rc_pypi = _RecordingNoxSession(
+        ["--index", "pypi", str(rc)], run_outputs={("git", "tag", "--points-at", "HEAD"): ""}
+    )
+    with pytest.raises(_SessionError, match="Refusing to publish prerelease artifact"):
+        func(rc_pypi)
+
+    rc_tag = _RecordingNoxSession(
+        ["--index", "pypi", str(stable)],
+        run_outputs={("git", "tag", "--points-at", "HEAD"): "v1.2.3-rc.1\n"},
+    )
+    with pytest.raises(_SessionError, match="Refusing to publish prerelease tag"):
+        func(rc_tag)
+
+    conflict = _RecordingNoxSession(["--index", "testpypi", "--publish-url", "https://example.invalid", str(stable)])
+    with pytest.raises(_SessionError, match="Do not combine"):
+        func(conflict)
+
+    testpypi = _RecordingNoxSession(["--index", "testpypi", "--trusted-publishing", "never", str(rc)])
+    func(testpypi)
+    assert testpypi.calls[-2][0] == ("twine", "check", "--strict", rc.resolve())
+    assert testpypi.calls[-1][0] == (
+        "uv",
+        "publish",
+        "--trusted-publishing",
+        "never",
+        "--publish-url",
+        "https://test.pypi.org/legacy/",
+        rc.resolve(),
+    )
+
+
+@pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
+@pytest.mark.parametrize("robust_demo__add_rust_extension", [True], indirect=True)
+@pytest.mark.parametrize("robust_demo__publish_rust_package", [True], indirect=True)
+def test_nox_publish_rust_requires_stable_annotated_tag_matching_commitizen(
+    rendered_release_noxfile: ModuleType,
+) -> None:
+    func = _session_function(rendered_release_noxfile, "publish_rust")
+
+    ok = _RecordingNoxSession(
+        [],
+        run_outputs={
+            ("git", "tag", "--points-at", "HEAD"): "v1.2.3\n",
+            ("git", "cat-file", "-t", "refs/tags/v1.2.3"): "tag\n",
+            ("cz", "version", "--project"): "1.2.3\n",
+        },
+    )
+    func(ok)
+    assert ok.calls[-1][0][:4] == ("cargo", "publish", "--locked", "--manifest-path")
+
+    rc_session = _RecordingNoxSession(
+        [],
+        run_outputs={
+            ("git", "tag", "--points-at", "HEAD"): "v1.2.3-rc.1\n",
+            ("git", "cat-file", "-t", "refs/tags/v1.2.3-rc.1"): "tag\n",
+        },
+    )
+    with pytest.raises(_SessionError, match="release candidate"):
+        func(rc_session)
+
+    lightweight = _RecordingNoxSession(
+        [],
+        run_outputs={
+            ("git", "tag", "--points-at", "HEAD"): "v1.2.3\n",
+            ("git", "cat-file", "-t", "refs/tags/v1.2.3"): "commit\n",
+        },
+    )
+    with pytest.raises(_SessionError, match="must be annotated"):
+        func(lightweight)
 
 
 @pytest.mark.parametrize("robust_demo__is_setup", [False], indirect=True)
